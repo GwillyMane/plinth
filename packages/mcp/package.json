@@ -26,6 +26,7 @@
     "@modelcontextprotocol/sdk": "^1.0.0",
     "@plinth/core": "workspace:*",
     "@plinth/export": "workspace:*",
+    "@plinth/render": "workspace:*",
     "@plinth/schema": "workspace:*",
     "@plinth/verify": "workspace:*"
   },

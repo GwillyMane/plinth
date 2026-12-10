@@ -36,6 +36,7 @@ import {
   type NamesContext,
 } from "@plinth/verify";
 import { exportToGlb, type GlbExportOptions } from "@plinth/export";
+import { renderContactSheet, type RenderEntity } from "@plinth/render";
 
 // =============================================================================
 // Server State
@@ -86,7 +87,10 @@ const TOOLS: Tool[] = [
   {
     name: "studio_render",
     description:
-      "Render a view of the document. Returns image data or a path to the rendered image.",
+      "Render a 1024x1024 2x2 contact sheet showing front, right, top ortho views plus a " +
+      "perspective at 35° FOV, 45° azimuth, 30° elevation. Each tile shows entity labels. " +
+      "Set highlightIssues=true to tint entities that have verification findings in red. " +
+      "Returns a base64 PNG image, the file path, and size in KB.",
     inputSchema: schemas.studio_render.input as Tool["inputSchema"],
   },
   {
@@ -344,12 +348,71 @@ function handleStudioExport(input: unknown): StudioExportResult {
   };
 }
 
-function handleStudioRender(_input: unknown): { message: string } {
-  return {
-    message:
-      "Render functionality requires @plinth/render which uses Playwright. " +
-      "Use the render spike for headless rendering.",
-  };
+interface StudioRenderInput {
+  highlightIssues?: boolean;
+  outputPath?: string;
+}
+
+interface StudioRenderResult {
+  success: boolean;
+  base64Png?: string;
+  filePath?: string;
+  sizeKb?: number;
+  width?: number;
+  height?: number;
+  error?: string;
+}
+
+async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
+  const renderInput = input as StudioRenderInput;
+  
+  try {
+    const entities = document.getAllEntities();
+    const renderEntities: RenderEntity[] = [];
+    
+    for (const [id, entity] of entities) {
+      if (entity.bounds) {
+        renderEntities.push({
+          id,
+          name: entityNames.get(id),
+          type: entity.type as "box" | "sphere" | "cylinder" | "group",
+          bounds: {
+            min: [entity.bounds.min[0], entity.bounds.min[1], entity.bounds.min[2]],
+            max: [entity.bounds.max[0], entity.bounds.max[1], entity.bounds.max[2]],
+          },
+        });
+      }
+    }
+    
+    let issueEntityIds: string[] = [];
+    if (renderInput.highlightIssues) {
+      const config: CheckConfig = {};
+      const namesCtx: NamesContext = { entityNames };
+      const verifyResult = verifyDocument(document, config, booleanContexts, namesCtx);
+      issueEntityIds = verifyResult.findings.map(f => f.entityId);
+    }
+    
+    const result = await renderContactSheet({
+      entities: renderEntities,
+      highlightIssues: renderInput.highlightIssues,
+      issueEntityIds,
+      outputPath: renderInput.outputPath,
+    });
+    
+    return {
+      success: true,
+      base64Png: result.base64Png,
+      filePath: result.filePath,
+      sizeKb: result.sizeKb,
+      width: result.width,
+      height: result.height,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: String(err),
+    };
+  }
 }
 
 // =============================================================================
@@ -389,9 +452,32 @@ export function createServer(): Server {
       case "studio_verify":
         result = handleStudioVerify(args);
         break;
-      case "studio_render":
-        result = handleStudioRender(args);
+      case "studio_render": {
+        const renderResult = await handleStudioRender(args);
+        if (renderResult.success && renderResult.base64Png) {
+          return {
+            content: [
+              {
+                type: "image" as const,
+                data: renderResult.base64Png,
+                mimeType: "image/png",
+              },
+              {
+                type: "text" as const,
+                text: JSON.stringify({
+                  success: true,
+                  filePath: renderResult.filePath,
+                  sizeKb: renderResult.sizeKb,
+                  width: renderResult.width,
+                  height: renderResult.height,
+                }, null, 2),
+              },
+            ],
+          };
+        }
+        result = renderResult;
         break;
+      }
       case "studio_export":
         result = handleStudioExport(args);
         break;

@@ -26,6 +26,9 @@ importers:
       gltf-validator:
         specifier: 2.0.0-dev.3.10
         version: 2.0.0-dev.3.10
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       typescript:
         specifier: ^5.6.0
         version: 5.9.3
@@ -104,6 +107,9 @@ importers:
       '@plinth/export':
         specifier: workspace:*
         version: link:../export
+      '@plinth/render':
+        specifier: workspace:*
+        version: link:../render
       '@plinth/schema':
         specifier: workspace:*
         version: link:../schema
@@ -123,6 +129,9 @@ importers:
 
   packages/render:
     dependencies:
+      playwright:
+        specifier: ^1.48.0
+        version: 1.65.2
       three:
         specifier: ^0.170.0
         version: 0.170.0
@@ -130,9 +139,6 @@ importers:
       '@types/three':
         specifier: ^0.170.0
         version: 0.170.0
-      playwright:
-        specifier: ^1.48.0
-        version: 1.65.2
       tsx:
         specifier: ^4.0.0
         version: 4.23.15

@@ -39,3 +39,4 @@ packages/mcp/house-results.json
 packages/mcp/house-export.glb
 packages/mcp/house-export-validation.json
 packages/mcp/glb-validation.json
+test-output/

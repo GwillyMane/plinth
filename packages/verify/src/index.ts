@@ -35,7 +35,8 @@ export type CheckType =
   | "scale"
   | "ground"
   | "boolean_noop"
-  | "names";
+  | "names"
+  | "constraint_violated";
 
 /** A verification finding */
 export interface Finding {
@@ -271,25 +272,31 @@ function checkFloating(
 
   if (entity.bounds.min[1] > groundY + tolerance) {
     let hasSupport = false;
+    let nearestSupportY = groundY;
 
     for (const [otherId, other] of allEntities) {
       if (otherId === entity.id) continue;
       if (!other.bounds) continue;
 
-      if (
-        other.bounds.max[1] >= entity.bounds.min[1] - tolerance &&
-        other.bounds.max[1] <= entity.bounds.min[1] + tolerance
-      ) {
-        const xOverlap =
-          entity.bounds.min[0] < other.bounds.max[0] &&
-          entity.bounds.max[0] > other.bounds.min[0];
-        const zOverlap =
-          entity.bounds.min[2] < other.bounds.max[2] &&
-          entity.bounds.max[2] > other.bounds.min[2];
+      const xOverlap =
+        entity.bounds.min[0] < other.bounds.max[0] &&
+        entity.bounds.max[0] > other.bounds.min[0];
+      const zOverlap =
+        entity.bounds.min[2] < other.bounds.max[2] &&
+        entity.bounds.max[2] > other.bounds.min[2];
 
-        if (xOverlap && zOverlap) {
+      if (xOverlap && zOverlap) {
+        if (
+          other.bounds.max[1] >= entity.bounds.min[1] - tolerance &&
+          other.bounds.max[1] <= entity.bounds.min[1] + tolerance
+        ) {
           hasSupport = true;
           break;
+        }
+
+        if (other.bounds.max[1] < entity.bounds.min[1] &&
+            other.bounds.max[1] > nearestSupportY) {
+          nearestSupportY = other.bounds.max[1];
         }
       }
     }
@@ -299,12 +306,15 @@ function checkFloating(
         return null;
       }
 
-      const deltaY = groundY - entity.bounds.min[1];
+      const deltaY = nearestSupportY - entity.bounds.min[1];
+      const supportDesc = nearestSupportY === groundY
+        ? "ground"
+        : `nearest support at Y=${nearestSupportY.toFixed(3)}m`;
       return {
         check: "floating",
         entityId: entity.id,
         severity: "warning",
-        message: `Entity is floating ${(entity.bounds.min[1] - groundY).toFixed(3)}m above ground with no support`,
+        message: `Entity is floating ${(entity.bounds.min[1] - nearestSupportY).toFixed(3)}m above ${supportDesc} with no support`,
         suggestedFix: createTranslateFixCommand(entity.id, [0, deltaY, 0], 0),
       };
     }
@@ -575,6 +585,69 @@ function checkNames(
   return null;
 }
 
+/** Constraint context for constraint checking */
+export interface ConstraintContext {
+  getConstraints: (entityId: EntityId) => Array<{ parentId: EntityId; constraint: { type: string } }>;
+}
+
+/** Check for violated constraints */
+function checkConstraintViolated(
+  entity: Entity,
+  allEntities: Map<EntityId, Entity>,
+  constraintCtx: ConstraintContext,
+  config: CheckConfig
+): Finding | null {
+  const constraints = constraintCtx.getConstraints(entity.id);
+  if (constraints.length === 0) return null;
+  if (!entity.bounds) return null;
+
+  const tolerance = config.contactTolerance ?? 0.001;
+
+  for (const { parentId, constraint } of constraints) {
+    const parent = allEntities.get(parentId);
+    if (!parent?.bounds) continue;
+
+    switch (constraint.type) {
+      case "attach": {
+        const entityBottom = entity.bounds.min[1];
+        const parentTop = parent.bounds.max[1];
+        const gap = Math.abs(entityBottom - parentTop);
+        if (gap > tolerance) {
+          return {
+            check: "constraint_violated",
+            entityId: entity.id,
+            severity: "warning",
+            message: `Attach constraint violated: gap of ${(gap * 1000).toFixed(1)}mm to parent ${parentId}`,
+          };
+        }
+        break;
+      }
+
+      case "center_on": {
+        const entityCenterX = (entity.bounds.min[0] + entity.bounds.max[0]) / 2;
+        const entityCenterZ = (entity.bounds.min[2] + entity.bounds.max[2]) / 2;
+        const parentCenterX = (parent.bounds.min[0] + parent.bounds.max[0]) / 2;
+        const parentCenterZ = (parent.bounds.min[2] + parent.bounds.max[2]) / 2;
+
+        const offsetX = Math.abs(entityCenterX - parentCenterX);
+        const offsetZ = Math.abs(entityCenterZ - parentCenterZ);
+
+        if (offsetX > tolerance || offsetZ > tolerance) {
+          return {
+            check: "constraint_violated",
+            entityId: entity.id,
+            severity: "warning",
+            message: `Center constraint violated: offset of (${offsetX.toFixed(3)}m, ${offsetZ.toFixed(3)}m) from parent ${parentId}`,
+          };
+        }
+        break;
+      }
+    }
+  }
+
+  return null;
+}
+
 // =============================================================================
 // Main Verify Function
 // =============================================================================
@@ -590,6 +663,7 @@ const DEFAULT_CHECKS: CheckType[] = [
   "ground",
   "boolean_noop",
   "names",
+  "constraint_violated",
 ];
 
 /** Verify a document */
@@ -597,7 +671,8 @@ export function verifyDocument(
   doc: Document,
   config: CheckConfig = {},
   booleanContexts: BooleanContext[] = [],
-  namesContext?: NamesContext
+  namesContext?: NamesContext,
+  constraintContext?: ConstraintContext
 ): VerifyResult {
   const checks = config.checks ?? DEFAULT_CHECKS;
   const findings: Finding[] = [];
@@ -645,6 +720,11 @@ export function verifyDocument(
       const finding = checkNames(entity, namesContext, config);
       if (finding) findings.push(finding);
     }
+
+    if (checks.includes("constraint_violated") && constraintContext) {
+      const finding = checkConstraintViolated(entity, entities, constraintContext, config);
+      if (finding) findings.push(finding);
+    }
   }
 
   if (checks.includes("boolean_noop")) {
@@ -668,7 +748,8 @@ export function verifyEntities(
   entities: Map<EntityId, Entity>,
   config: CheckConfig = {},
   booleanContexts: BooleanContext[] = [],
-  namesContext?: NamesContext
+  namesContext?: NamesContext,
+  constraintContext?: ConstraintContext
 ): VerifyResult {
   const checks = config.checks ?? DEFAULT_CHECKS;
   const findings: Finding[] = [];
@@ -712,6 +793,11 @@ export function verifyEntities(
 
     if (checks.includes("names") && namesContext) {
       const finding = checkNames(entity, namesContext, config);
+      if (finding) findings.push(finding);
+    }
+
+    if (checks.includes("constraint_violated") && constraintContext) {
+      const finding = checkConstraintViolated(entity, entities, constraintContext, config);
       if (finding) findings.push(finding);
     }
   }

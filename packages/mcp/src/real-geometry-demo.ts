@@ -327,7 +327,7 @@ async function main() {
     maxScale: 20,
   };
 
-  const result = verifyDocument(doc, config, [], namesCtx, constraintCtx);
+  const result = await verifyDocument(doc, config, [], namesCtx, constraintCtx);
   console.log(`  Findings: ${result.findings.length}`);
   console.log(`  Errors: ${result.findings.filter(f => f.severity === "error").length}`);
   console.log(`  Warnings: ${result.findings.filter(f => f.severity === "warning").length}`);

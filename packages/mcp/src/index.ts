@@ -350,7 +350,7 @@ interface StudioVerifyResult {
   checksRun: string[];
 }
 
-function handleStudioVerify(input: unknown): StudioVerifyResult {
+async function handleStudioVerify(input: unknown): Promise<StudioVerifyResult> {
   const _parsed = StudioVerifyInput.safeParse(input);
 
   const config: CheckConfig = {};
@@ -359,7 +359,7 @@ function handleStudioVerify(input: unknown): StudioVerifyResult {
     getConstraints: (entityId: string) => document.getConstraints(entityId),
   };
 
-  const result = verifyDocument(document, config, booleanContexts, namesCtx, constraintCtx);
+  const result = await verifyDocument(document, config, booleanContexts, namesCtx, constraintCtx);
 
   return {
     passed: result.passed,
@@ -436,7 +436,7 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
     if (renderInput.highlightIssues) {
       const config: CheckConfig = {};
       const namesCtx: NamesContext = { entityNames };
-      const verifyResult = verifyDocument(document, config, booleanContexts, namesCtx);
+      const verifyResult = await verifyDocument(document, config, booleanContexts, namesCtx);
       
       // Only highlight warning and error findings, not info
       for (const finding of verifyResult.findings) {
@@ -506,7 +506,7 @@ export function createServer(): Server {
         result = handleStudioQuery(args);
         break;
       case "studio_verify":
-        result = handleStudioVerify(args);
+        result = await handleStudioVerify(args);
         break;
       case "studio_render": {
         const renderResult = await handleStudioRender(args);

@@ -173,6 +173,9 @@ importers:
       '@plinth/core':
         specifier: workspace:*
         version: link:../core
+      '@plinth/kernel':
+        specifier: workspace:*
+        version: link:../kernel
       '@plinth/schema':
         specifier: workspace:*
         version: link:../schema

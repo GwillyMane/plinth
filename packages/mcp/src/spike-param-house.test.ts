@@ -321,7 +321,7 @@ describe("Parametric House with Constraints", () => {
     expect(constraints[0]?.constraint.type).toBe("attach");
   });
 
-  it("verify passes with all entities named", () => {
+  it("verify passes with all entities named", async () => {
     const { commands, ids: houseIds } = createParamHouseCommands(3);
     ids = houseIds;
 
@@ -352,7 +352,7 @@ describe("Parametric House with Constraints", () => {
       ],
     };
 
-    const result = verifyEntities(entities, config, [], namesCtx, constraintCtx);
+    const result = await verifyEntities(entities, config, [], namesCtx, constraintCtx);
 
     const warnings = result.findings.filter((f) => f.severity === "warning");
     const errors = result.findings.filter((f) => f.severity === "error");

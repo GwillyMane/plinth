@@ -587,6 +587,71 @@ function pointToTriangleDistance(
 }
 
 /**
+ * Create a manifold from raw mesh data (vertices and indices)
+ */
+export async function createManifoldFromMesh(
+  vertices: Float32Array,
+  indices: Uint32Array
+): Promise<ManifoldHandle> {
+  const wasm = await initManifold();
+
+  const numVert = vertices.length / 3;
+  const numTri = indices.length / 3;
+
+  const mesh = new wasm.Mesh({
+    numProp: 3,
+    vertProperties: vertices,
+    triVerts: indices,
+  });
+
+  const manifold = new wasm.Manifold(mesh);
+  mesh.delete();
+
+  return { _manifold: manifold, _module: wasm };
+}
+
+/**
+ * Compute intersection volume from raw mesh data
+ * Returns the volume of the boolean intersection of two meshes
+ */
+export async function computeIntersectionVolumeFromMeshes(
+  verticesA: Float32Array,
+  indicesA: Uint32Array,
+  verticesB: Float32Array,
+  indicesB: Uint32Array
+): Promise<number> {
+  const handleA = await createManifoldFromMesh(verticesA, indicesA);
+  const handleB = await createManifoldFromMesh(verticesB, indicesB);
+
+  const volume = computeIntersectionVolume(handleA, handleB);
+
+  deleteManifold(handleA);
+  deleteManifold(handleB);
+
+  return volume;
+}
+
+/**
+ * Compute minimum distance between two meshes from raw mesh data
+ */
+export async function computeMinDistanceFromMeshes(
+  verticesA: Float32Array,
+  indicesA: Uint32Array,
+  verticesB: Float32Array,
+  indicesB: Uint32Array
+): Promise<number> {
+  const handleA = await createManifoldFromMesh(verticesA, indicesA);
+  const handleB = await createManifoldFromMesh(verticesB, indicesB);
+
+  const dist = computeMinDistance(handleA, handleB);
+
+  deleteManifold(handleA);
+  deleteManifold(handleB);
+
+  return dist;
+}
+
+/**
  * Check if mesh is just an AABB box (8 vertices, 12 triangles at AABB corners)
  */
 export function isMeshJustAABB(

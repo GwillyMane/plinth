@@ -18,6 +18,10 @@
 
 import type { Entity, Document } from "@plinth/core";
 import type { EntityId, Vec3, Command } from "@plinth/schema";
+import {
+  computeIntersectionVolumeFromMeshes,
+  computeMinDistanceFromMeshes,
+} from "@plinth/kernel";
 
 /** Track whether AABB fallback was used (for CI guard) */
 let aabbFallbackUsed = false;
@@ -280,13 +284,13 @@ function checkDegenerate(entity: Entity): Finding | null {
   return null;
 }
 
-/** Check for floating/disconnected entities */
-function checkFloating(
+/** Check for floating/disconnected entities using real mesh distance when available */
+async function checkFloating(
   entity: Entity,
   allEntities: Map<EntityId, Entity>,
   config: CheckConfig,
   skipContactGapEntities = false
-): Finding | null {
+): Promise<Finding | null> {
   if (!entity.bounds) return null;
   if (entity.type === "group") return null;
 
@@ -309,12 +313,23 @@ function checkFloating(
         entity.bounds.max[2] > other.bounds.min[2];
 
       if (xOverlap && zOverlap) {
-        if (
-          other.bounds.max[1] >= entity.bounds.min[1] - tolerance &&
-          other.bounds.max[1] <= entity.bounds.min[1] + tolerance
-        ) {
-          hasSupport = true;
-          break;
+        // Check for support using real mesh distance when available
+        if (entity.evaluated && other.evaluated && entity.meshData && other.meshData) {
+          const meshDist = await computeMeshMinDistance(entity, other);
+          if (meshDist !== null && meshDist <= tolerance) {
+            hasSupport = true;
+            break;
+          }
+        } else {
+          // AABB fallback
+          if (
+            other.bounds.max[1] >= entity.bounds.min[1] - tolerance &&
+            other.bounds.max[1] <= entity.bounds.min[1] + tolerance
+          ) {
+            markAabbFallback(`floating check for ${entity.id} vs ${otherId}`);
+            hasSupport = true;
+            break;
+          }
         }
 
         if (other.bounds.max[1] < entity.bounds.min[1] &&
@@ -325,8 +340,11 @@ function checkFloating(
     }
 
     if (!hasSupport) {
-      if (skipContactGapEntities && hasContactGapFinding(entity, allEntities, config)) {
-        return null;
+      if (skipContactGapEntities) {
+        const contactGapFinding = await checkContactGap(entity, allEntities, config);
+        if (contactGapFinding) {
+          return null;
+        }
       }
 
       const deltaY = nearestSupportY - entity.bounds.min[1];
@@ -350,12 +368,12 @@ function checkFloating(
 const CONTACT_GAP_MIN = 0.01;  // 1cm minimum gap to trigger
 const CONTACT_GAP_MAX = 0.30;  // 30cm maximum gap to trigger
 
-/** Check for contact gaps - returns gap info for precedence handling */
-function checkContactGap(
+/** Check for contact gaps using real mesh distance when available */
+async function checkContactGap(
   entity: Entity,
   allEntities: Map<EntityId, Entity>,
   config: CheckConfig
-): Finding | null {
+): Promise<Finding | null> {
   if (!entity.bounds) return null;
 
   const tolerance = config.contactTolerance ?? 0.001;
@@ -373,14 +391,21 @@ function checkContactGap(
     const maxDim = Math.max(...entitySize, ...otherSize);
 
     if (dist < maxDim * 2 && !boundingBoxesIntersect(entity.bounds, other.bounds)) {
-      const gap = Math.min(
-        Math.abs(entity.bounds.min[0] - other.bounds.max[0]),
-        Math.abs(entity.bounds.max[0] - other.bounds.min[0]),
-        Math.abs(entity.bounds.min[1] - other.bounds.max[1]),
-        Math.abs(entity.bounds.max[1] - other.bounds.min[1]),
-        Math.abs(entity.bounds.min[2] - other.bounds.max[2]),
-        Math.abs(entity.bounds.max[2] - other.bounds.min[2])
-      );
+      let gap: number;
+
+      // Use real mesh distance when available
+      if (entity.evaluated && other.evaluated && entity.meshData && other.meshData) {
+        const meshGap = await computeMeshMinDistance(entity, other);
+        if (meshGap !== null) {
+          gap = meshGap;
+        } else {
+          markAabbFallback(`contact_gap check for ${entity.id} vs ${otherId} - mesh distance failed`);
+          gap = computeAabbGap(entity.bounds, other.bounds);
+        }
+      } else {
+        markAabbFallback(`contact_gap check for ${entity.id} vs ${otherId}`);
+        gap = computeAabbGap(entity.bounds, other.bounds);
+      }
 
       if (gap > tolerance && gap >= CONTACT_GAP_MIN && gap <= CONTACT_GAP_MAX) {
         const deltaToClose = computeDeltaToClose(entity.bounds, other.bounds);
@@ -396,6 +421,18 @@ function checkContactGap(
   }
 
   return null;
+}
+
+/** Compute AABB gap between two bounding boxes */
+function computeAabbGap(a: BoundingBox, b: BoundingBox): number {
+  return Math.min(
+    Math.abs(a.min[0] - b.max[0]),
+    Math.abs(a.max[0] - b.min[0]),
+    Math.abs(a.min[1] - b.max[1]),
+    Math.abs(a.max[1] - b.min[1]),
+    Math.abs(a.min[2] - b.max[2]),
+    Math.abs(a.max[2] - b.min[2])
+  );
 }
 
 /** Compute delta to close gap between two bounding boxes */
@@ -417,64 +454,60 @@ function computeDeltaToClose(entityBbox: BoundingBox, otherBbox: BoundingBox): V
   return delta;
 }
 
-/** Check if entity has a contact_gap finding (for precedence) */
-function hasContactGapFinding(
+/** Check if entity has a contact_gap finding (for precedence) - async version */
+async function hasContactGapFinding(
   entity: Entity,
   allEntities: Map<EntityId, Entity>,
   config: CheckConfig
-): boolean {
-  return checkContactGap(entity, allEntities, config) !== null;
+): Promise<boolean> {
+  const finding = await checkContactGap(entity, allEntities, config);
+  return finding !== null;
 }
 
-/** Compute real mesh intersection volume between two entities */
-function computeMeshIntersectionVolume(a: Entity, b: Entity): number | null {
+/** Compute real mesh intersection volume between two entities using manifold-3d */
+async function computeMeshIntersectionVolume(a: Entity, b: Entity): Promise<number | null> {
   if (!a.meshData || !b.meshData || !a.evaluated || !b.evaluated) {
     return null;
   }
 
-  // For real intersection volume, we need manifold-3d operations
-  // This is a simplified approximation using AABB overlap volume
-  // A full implementation would use the kernel's computeIntersectionVolume
-  if (!a.bounds || !b.bounds) return null;
-
-  if (!boundingBoxesIntersect(a.bounds, b.bounds)) {
+  // Quick AABB check to avoid expensive mesh operations
+  if (a.bounds && b.bounds && !boundingBoxesIntersect(a.bounds, b.bounds)) {
     return 0;
   }
 
-  const overlapX = Math.min(a.bounds.max[0], b.bounds.max[0]) -
-                   Math.max(a.bounds.min[0], b.bounds.min[0]);
-  const overlapY = Math.min(a.bounds.max[1], b.bounds.max[1]) -
-                   Math.max(a.bounds.min[1], b.bounds.min[1]);
-  const overlapZ = Math.min(a.bounds.max[2], b.bounds.max[2]) -
-                   Math.max(a.bounds.min[2], b.bounds.min[2]);
+  // Use real manifold-3d intersection
+  const volume = await computeIntersectionVolumeFromMeshes(
+    a.meshData.vertices,
+    a.meshData.indices,
+    b.meshData.vertices,
+    b.meshData.indices
+  );
 
-  if (overlapX <= 0 || overlapY <= 0 || overlapZ <= 0) {
-    return 0;
+  return volume;
+}
+
+/** Compute real mesh-to-mesh minimum distance between two entities */
+async function computeMeshMinDistance(a: Entity, b: Entity): Promise<number | null> {
+  if (!a.meshData || !b.meshData || !a.evaluated || !b.evaluated) {
+    return null;
   }
 
-  // Use volume field if available for more accurate estimate
-  const aVolume = a.volume ?? (
-    (a.bounds.max[0] - a.bounds.min[0]) *
-    (a.bounds.max[1] - a.bounds.min[1]) *
-    (a.bounds.max[2] - a.bounds.min[2])
-  );
-  const bVolume = b.volume ?? (
-    (b.bounds.max[0] - b.bounds.min[0]) *
-    (b.bounds.max[1] - b.bounds.min[1]) *
-    (b.bounds.max[2] - b.bounds.min[2])
+  const dist = await computeMinDistanceFromMeshes(
+    a.meshData.vertices,
+    a.meshData.indices,
+    b.meshData.vertices,
+    b.meshData.indices
   );
 
-  // Estimate intersection volume as min of AABB overlap and smaller entity volume
-  const aabbOverlapVolume = overlapX * overlapY * overlapZ;
-  return Math.min(aabbOverlapVolume, Math.min(aVolume, bVolume));
+  return dist;
 }
 
 /** Check for interpenetration using real mesh data when available */
-function checkInterpenetration(
+async function checkInterpenetration(
   entity: Entity,
   allEntities: Map<EntityId, Entity>,
   config: CheckConfig
-): Finding | null {
+): Promise<Finding | null> {
   if (!entity.bounds) return null;
   if (entity.type === "group") return null;
 
@@ -494,7 +527,7 @@ function checkInterpenetration(
 
     // Try to use real mesh intersection volume
     if (entity.evaluated && other.evaluated && entity.meshData && other.meshData) {
-      const intersectionVolume = computeMeshIntersectionVolume(entity, other);
+      const intersectionVolume = await computeMeshIntersectionVolume(entity, other);
       if (intersectionVolume !== null && intersectionVolume > volumeTolerance) {
         return {
           check: "interpenetration",
@@ -589,12 +622,12 @@ export interface BooleanContext {
   operation: "union" | "subtract" | "intersect";
 }
 
-/** Check for boolean operations that don't affect the target */
-function checkBooleanNoop(
+/** Check for boolean operations that don't affect the target using real mesh operations */
+async function checkBooleanNoop(
   context: BooleanContext,
   allEntities: Map<EntityId, Entity>,
   config: CheckConfig
-): Finding | null {
+): Promise<Finding | null> {
   const target = allEntities.get(context.targetId);
   if (!target?.bounds) return null;
 
@@ -611,15 +644,13 @@ function checkBooleanNoop(
     if (!tool?.bounds) continue;
 
     // Try to use real volume delta if available
-    if (hasRealVolumes && tool.evaluated && tool.volume !== undefined) {
-      const expectedDelta = context.operation === "subtract"
-        ? computeMeshIntersectionVolume(target, tool) ?? 0
-        : 0;
+    if (hasRealVolumes && tool.evaluated && tool.volume !== undefined && tool.meshData && target.meshData) {
+      // Compute real intersection volume using manifold-3d
+      const intersectionVolume = await computeMeshIntersectionVolume(target, tool) ?? 0;
 
       if (context.operation === "subtract") {
-        // For subtract: target volume - result volume should be significant
-        const actualDelta = (target.volume ?? 0) - (result?.volume ?? 0);
-        if (Math.abs(actualDelta) < volumeTolerance) {
+        // For subtract: intersection volume should be significant
+        if (intersectionVolume < volumeTolerance) {
           const targetCenter = bboxCenter(target.bounds);
           const toolCenter = bboxCenter(tool.bounds);
           const dist = distance(targetCenter, toolCenter);
@@ -628,7 +659,7 @@ function checkBooleanNoop(
             check: "boolean_noop",
             entityId: toolId,
             severity: "error",
-            message: `Boolean subtract tool has no effect (volume delta: ${(actualDelta * 1e9).toFixed(0)}mm³, tool is ${dist.toFixed(2)}m from target)`,
+            message: `Boolean subtract tool has no effect (intersection volume: ${(intersectionVolume * 1e9).toFixed(0)}mm³, tool is ${dist.toFixed(2)}m from target)`,
           };
         }
       }
@@ -826,14 +857,14 @@ const DEFAULT_CHECKS: CheckType[] = [
   "constraint_violated",
 ];
 
-/** Verify a document */
-export function verifyDocument(
+/** Verify a document (async for real mesh operations) */
+export async function verifyDocument(
   doc: Document,
   config: CheckConfig = {},
   booleanContexts: BooleanContext[] = [],
   namesContext?: NamesContext,
   constraintContext?: ConstraintContext
-): VerifyResult {
+): Promise<VerifyResult> {
   const checks = config.checks ?? DEFAULT_CHECKS;
   const findings: Finding[] = [];
   const entities = doc.getAllEntities();
@@ -852,17 +883,17 @@ export function verifyDocument(
     }
 
     if (checks.includes("contact_gap")) {
-      const finding = checkContactGap(entity, entities, config);
+      const finding = await checkContactGap(entity, entities, config);
       if (finding) findings.push(finding);
     }
 
     if (checks.includes("floating")) {
-      const finding = checkFloating(entity, entities, config, bothContactGapAndFloating);
+      const finding = await checkFloating(entity, entities, config, bothContactGapAndFloating);
       if (finding) findings.push(finding);
     }
 
     if (checks.includes("interpenetration")) {
-      const finding = checkInterpenetration(entity, entities, config);
+      const finding = await checkInterpenetration(entity, entities, config);
       if (finding) findings.push(finding);
     }
 
@@ -894,7 +925,7 @@ export function verifyDocument(
 
   if (checks.includes("boolean_noop")) {
     for (const context of booleanContexts) {
-      const finding = checkBooleanNoop(context, entities, config);
+      const finding = await checkBooleanNoop(context, entities, config);
       if (finding) findings.push(finding);
     }
   }
@@ -908,14 +939,14 @@ export function verifyDocument(
   };
 }
 
-/** Verify entities directly (without Document) */
-export function verifyEntities(
+/** Verify entities directly (without Document) - async for real mesh operations */
+export async function verifyEntities(
   entities: Map<EntityId, Entity>,
   config: CheckConfig = {},
   booleanContexts: BooleanContext[] = [],
   namesContext?: NamesContext,
   constraintContext?: ConstraintContext
-): VerifyResult {
+): Promise<VerifyResult> {
   const checks = config.checks ?? DEFAULT_CHECKS;
   const findings: Finding[] = [];
   const bothContactGapAndFloating = checks.includes("contact_gap") && checks.includes("floating");
@@ -932,17 +963,17 @@ export function verifyEntities(
     }
 
     if (checks.includes("contact_gap")) {
-      const finding = checkContactGap(entity, entities, config);
+      const finding = await checkContactGap(entity, entities, config);
       if (finding) findings.push(finding);
     }
 
     if (checks.includes("floating")) {
-      const finding = checkFloating(entity, entities, config, bothContactGapAndFloating);
+      const finding = await checkFloating(entity, entities, config, bothContactGapAndFloating);
       if (finding) findings.push(finding);
     }
 
     if (checks.includes("interpenetration")) {
-      const finding = checkInterpenetration(entity, entities, config);
+      const finding = await checkInterpenetration(entity, entities, config);
       if (finding) findings.push(finding);
     }
 
@@ -974,7 +1005,7 @@ export function verifyEntities(
 
   if (checks.includes("boolean_noop")) {
     for (const context of booleanContexts) {
-      const finding = checkBooleanNoop(context, entities, config);
+      const finding = await checkBooleanNoop(context, entities, config);
       if (finding) findings.push(finding);
     }
   }

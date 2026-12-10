@@ -254,7 +254,7 @@ describe("Seeded-Flaw House Test", () => {
       ],
     };
 
-    const result = verifyEntities(
+    const result = await verifyEntities(
       entities,
       config,
       booleanContexts,
@@ -376,7 +376,7 @@ describe("Seeded-Flaw House Test", () => {
       ],
     };
 
-    const result = verifyEntities(
+    const result = await verifyEntities(
       entities,
       config,
       booleanContexts,
@@ -474,7 +474,7 @@ describe("Seeded-Flaw House Test", () => {
         "interpenetration",
       ],
     };
-    const fixedResult = verifyEntities(
+    const fixedResult = await verifyEntities(
       fixedEntities,
       fixedConfig,
       [],

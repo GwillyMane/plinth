@@ -18,6 +18,8 @@ import {
   type Quaternion,
   type Material,
   type BoundingBox,
+  type Constraint,
+  type BoxFace,
   canonicalJson,
   IDENTITY_QUATERNION,
   ORIGIN,
@@ -35,6 +37,12 @@ export interface Transform {
   scale: Vec3;
 }
 
+/** Constraint instance stored on entity */
+export interface EntityConstraint {
+  parentId: EntityId;
+  constraint: Constraint;
+}
+
 /** Entity in the document */
 export interface Entity {
   id: EntityId;
@@ -49,6 +57,8 @@ export interface Entity {
     vertices: Float32Array;
     indices: Uint32Array;
   };
+  name?: string;
+  constraints?: EntityConstraint[];
 }
 
 /** Checkpoint for undo/redo navigation */
@@ -220,6 +230,7 @@ export class Document {
   private undoStack: Command[] = [];
   private redoStack: Command[] = [];
   private entities = new Map<EntityId, Entity>();
+  private params = new Map<string, number>();
   private checkpoints: Checkpoint[] = [];
   private nextSeq = 0;
 
@@ -240,6 +251,27 @@ export class Document {
 
   get entityCount(): number {
     return this.entities.size;
+  }
+
+  /**
+   * Get a parameter value.
+   */
+  getParam(name: string): number | undefined {
+    return this.params.get(name);
+  }
+
+  /**
+   * Get all parameters.
+   */
+  getAllParams(): Map<string, number> {
+    return new Map(this.params);
+  }
+
+  /**
+   * Get constraints for an entity.
+   */
+  getConstraints(entityId: EntityId): EntityConstraint[] {
+    return this.entities.get(entityId)?.constraints ?? [];
   }
 
   /**
@@ -417,6 +449,7 @@ export class Document {
    */
   private replayFromStart(count: number): void {
     this.entities.clear();
+    this.params.clear();
     for (let i = 0; i < count && i < this.commandLog.length; i++) {
       this.applyCommandToState(this.commandLog[i]!);
     }
@@ -430,6 +463,7 @@ export class Document {
     this.undoStack = [];
     this.redoStack = [];
     this.entities.clear();
+    this.params.clear();
     this.checkpoints = [];
     this.nextSeq = 0;
     this._logHash = "00000000";
@@ -588,25 +622,7 @@ export class Document {
       case "translate": {
         const entity = this.entities.get(command.entityId);
         if (entity) {
-          entity.transform.position = [
-            entity.transform.position[0] + command.delta[0],
-            entity.transform.position[1] + command.delta[1],
-            entity.transform.position[2] + command.delta[2],
-          ];
-          if (entity.bounds) {
-            entity.bounds = {
-              min: [
-                entity.bounds.min[0] + command.delta[0],
-                entity.bounds.min[1] + command.delta[1],
-                entity.bounds.min[2] + command.delta[2],
-              ],
-              max: [
-                entity.bounds.max[0] + command.delta[0],
-                entity.bounds.max[1] + command.delta[1],
-                entity.bounds.max[2] + command.delta[2],
-              ],
-            };
-          }
+          this.translateEntity(entity, command.delta);
         }
         break;
       }
@@ -747,6 +763,309 @@ export class Document {
 
       case "checkpoint":
         break;
+
+      case "set_param": {
+        this.params.set(command.name, command.value);
+        this.solveConstraints();
+        break;
+      }
+
+      case "delete_param": {
+        this.params.delete(command.name);
+        break;
+      }
+
+      case "set_constraint": {
+        const entity = this.entities.get(command.entityId);
+        if (entity) {
+          if (!entity.constraints) {
+            entity.constraints = [];
+          }
+          const existingIdx = entity.constraints.findIndex(
+            (c) => c.constraint.type === command.constraint.type
+          );
+          if (existingIdx >= 0) {
+            entity.constraints[existingIdx] = {
+              parentId: command.parentId,
+              constraint: command.constraint,
+            };
+          } else {
+            entity.constraints.push({
+              parentId: command.parentId,
+              constraint: command.constraint,
+            });
+          }
+          entity.parentId = command.parentId;
+          this.solveConstraints();
+        }
+        break;
+      }
+
+      case "remove_constraint": {
+        const entity = this.entities.get(command.entityId);
+        if (entity?.constraints) {
+          if (command.constraintType) {
+            entity.constraints = entity.constraints.filter(
+              (c) => c.constraint.type !== command.constraintType
+            );
+          } else {
+            entity.constraints = [];
+          }
+          if (entity.constraints.length === 0) {
+            delete entity.parentId;
+          }
+          this.solveConstraints();
+        }
+        break;
+      }
+
+      case "set_parent": {
+        const entity = this.entities.get(command.entityId);
+        const parent = this.entities.get(command.parentId);
+        if (entity && parent) {
+          if (entity.parentId) {
+            const oldParent = this.entities.get(entity.parentId);
+            if (oldParent?.children) {
+              oldParent.children = oldParent.children.filter((id) => id !== command.entityId);
+            }
+          }
+          entity.parentId = command.parentId;
+          if (!parent.children) {
+            parent.children = [];
+          }
+          if (!parent.children.includes(command.entityId)) {
+            parent.children.push(command.entityId);
+          }
+        }
+        break;
+      }
+
+      case "clear_parent": {
+        const entity = this.entities.get(command.entityId);
+        if (entity?.parentId) {
+          const parent = this.entities.get(entity.parentId);
+          if (parent?.children) {
+            parent.children = parent.children.filter((id) => id !== command.entityId);
+          }
+          delete entity.parentId;
+        }
+        break;
+      }
+
+      case "set_name": {
+        const entity = this.entities.get(command.entityId);
+        if (entity) {
+          entity.name = command.name;
+        }
+        break;
+      }
+    }
+  }
+
+  /**
+   * Solve all constraints in topological order.
+   * Parents are solved before children.
+   */
+  private solveConstraints(): void {
+    const visited = new Set<EntityId>();
+    const ordered: EntityId[] = [];
+
+    const visit = (id: EntityId) => {
+      if (visited.has(id)) return;
+      visited.add(id);
+      const entity = this.entities.get(id);
+      if (entity?.parentId) {
+        visit(entity.parentId);
+      }
+      ordered.push(id);
+    };
+
+    for (const id of this.entities.keys()) {
+      visit(id);
+    }
+
+    for (const id of ordered) {
+      const entity = this.entities.get(id);
+      if (!entity?.constraints) continue;
+
+      for (const { parentId, constraint } of entity.constraints) {
+        const parent = this.entities.get(parentId);
+        if (!parent?.bounds || !entity.bounds) continue;
+
+        this.applyConstraint(entity, parent, constraint);
+      }
+    }
+  }
+
+  /**
+   * Apply a single constraint to position an entity relative to its parent.
+   */
+  private applyConstraint(entity: Entity, parent: Entity, constraint: Constraint): void {
+    if (!entity.bounds || !parent.bounds) return;
+
+    switch (constraint.type) {
+      case "attach": {
+        const childFacePos = this.getFacePosition(entity.bounds, constraint.childFace);
+        const parentFacePos = this.getFacePosition(parent.bounds, constraint.parentFace);
+        const normal = this.getFaceNormal(constraint.parentFace);
+        const offset = constraint.offset ?? 0;
+
+        const delta: Vec3 = [
+          parentFacePos[0] - childFacePos[0] + normal[0] * offset,
+          parentFacePos[1] - childFacePos[1] + normal[1] * offset,
+          parentFacePos[2] - childFacePos[2] + normal[2] * offset,
+        ];
+
+        this.translateEntity(entity, delta);
+        break;
+      }
+
+      case "align": {
+        const axis = constraint.axis === "x" ? 0 : constraint.axis === "y" ? 1 : 2;
+        const parentCenter = this.getBoundsCenter(parent.bounds);
+        const entityCenter = this.getBoundsCenter(entity.bounds);
+        const offset = constraint.offset ?? 0;
+
+        const delta: Vec3 = [0, 0, 0];
+        delta[axis] = parentCenter[axis] - entityCenter[axis] + offset;
+        this.translateEntity(entity, delta);
+        break;
+      }
+
+      case "center_on": {
+        const axes = constraint.axes ?? ["x", "z"];
+        const parentCenter = this.getBoundsCenter(parent.bounds);
+        const entityCenter = this.getBoundsCenter(entity.bounds);
+
+        const delta: Vec3 = [0, 0, 0];
+        for (const a of axes) {
+          const idx = a === "x" ? 0 : a === "y" ? 1 : 2;
+          delta[idx] = parentCenter[idx] - entityCenter[idx];
+        }
+        this.translateEntity(entity, delta);
+        break;
+      }
+
+      case "distance": {
+        const axis = constraint.axis === "x" ? 0 : constraint.axis === "y" ? 1 : 2;
+        const value = typeof constraint.value === "number"
+          ? constraint.value
+          : this.evaluateExpression(constraint.value);
+
+        const parentCenter = this.getBoundsCenter(parent.bounds);
+        const entityCenter = this.getBoundsCenter(entity.bounds);
+        const currentDist = entityCenter[axis] - parentCenter[axis];
+
+        const delta: Vec3 = [0, 0, 0];
+        delta[axis] = value - currentDist;
+        this.translateEntity(entity, delta);
+        break;
+      }
+    }
+  }
+
+  /**
+   * Get the center position of a box face.
+   */
+  private getFacePosition(bounds: BoundingBox, face: BoxFace): Vec3 {
+    const center = this.getBoundsCenter(bounds);
+    switch (face) {
+      case "top":
+        return [center[0], bounds.max[1], center[2]];
+      case "bottom":
+        return [center[0], bounds.min[1], center[2]];
+      case "pos_x":
+        return [bounds.max[0], center[1], center[2]];
+      case "neg_x":
+        return [bounds.min[0], center[1], center[2]];
+      case "pos_z":
+        return [center[0], center[1], bounds.max[2]];
+      case "neg_z":
+        return [center[0], center[1], bounds.min[2]];
+    }
+  }
+
+  /**
+   * Get the outward normal of a box face.
+   */
+  private getFaceNormal(face: BoxFace): Vec3 {
+    switch (face) {
+      case "top": return [0, 1, 0];
+      case "bottom": return [0, -1, 0];
+      case "pos_x": return [1, 0, 0];
+      case "neg_x": return [-1, 0, 0];
+      case "pos_z": return [0, 0, 1];
+      case "neg_z": return [0, 0, -1];
+    }
+  }
+
+  /**
+   * Get the center of a bounding box.
+   */
+  private getBoundsCenter(bounds: BoundingBox): Vec3 {
+    return [
+      (bounds.min[0] + bounds.max[0]) / 2,
+      (bounds.min[1] + bounds.max[1]) / 2,
+      (bounds.min[2] + bounds.max[2]) / 2,
+    ];
+  }
+
+  /**
+   * Translate an entity and update its bounds.
+   */
+  private translateEntity(entity: Entity, delta: Vec3): void {
+    entity.transform.position = [
+      entity.transform.position[0] + delta[0],
+      entity.transform.position[1] + delta[1],
+      entity.transform.position[2] + delta[2],
+    ];
+    if (entity.bounds) {
+      entity.bounds = {
+        min: [
+          entity.bounds.min[0] + delta[0],
+          entity.bounds.min[1] + delta[1],
+          entity.bounds.min[2] + delta[2],
+        ],
+        max: [
+          entity.bounds.max[0] + delta[0],
+          entity.bounds.max[1] + delta[1],
+          entity.bounds.max[2] + delta[2],
+        ],
+      };
+    }
+
+    if (entity.children) {
+      for (const childId of entity.children) {
+        const child = this.entities.get(childId);
+        if (child) {
+          this.translateEntity(child, delta);
+        }
+      }
+    }
+  }
+
+  /**
+   * Evaluate a simple expression with param references.
+   * Supports: param_name, +, -, *, /, parentheses, numbers
+   */
+  private evaluateExpression(expr: string): number {
+    const tokens = expr.match(/[a-zA-Z_][a-zA-Z0-9_]*|[\d.]+|[+\-*/()]/g) ?? [];
+    let result = expr;
+
+    for (const token of tokens) {
+      if (/^[a-zA-Z_]/.test(token)) {
+        const value = this.params.get(token);
+        if (value !== undefined) {
+          result = result.replace(new RegExp(`\\b${token}\\b`, 'g'), String(value));
+        }
+      }
+    }
+
+    try {
+      const fn = new Function(`return (${result})`);
+      return fn() as number;
+    } catch {
+      return 0;
     }
   }
 
@@ -821,4 +1140,4 @@ export class Document {
 }
 
 // Re-export useful types from schema
-export type { Command, EntityId, Vec3, Quaternion, Material, BoundingBox };
+export type { Command, EntityId, Vec3, Quaternion, Material, BoundingBox, Constraint, BoxFace };

@@ -76,7 +76,76 @@ export const PrimitiveType = z.enum([
 export type PrimitiveType = z.infer<typeof PrimitiveType>;
 
 // =============================================================================
-// Command Schemas (21 commands)
+// Parameter and Expression Types
+// =============================================================================
+
+/** Parameter name (alphanumeric + underscore, starts with letter) */
+export const ParamName = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/);
+export type ParamName = z.infer<typeof ParamName>;
+
+/** Parameter value (numbers only for now) */
+export const ParamValue = z.number();
+export type ParamValue = z.infer<typeof ParamValue>;
+
+/** Expression referencing params (e.g. "wall_height + 0.5") */
+export const Expression = z.string();
+export type Expression = z.infer<typeof Expression>;
+
+// =============================================================================
+// Constraint Types
+// =============================================================================
+
+/** Box face names for attachment */
+export const BoxFace = z.enum(["top", "bottom", "pos_x", "neg_x", "pos_z", "neg_z"]);
+export type BoxFace = z.infer<typeof BoxFace>;
+
+/** Axis for alignment */
+export const Axis = z.enum(["x", "y", "z"]);
+export type Axis = z.infer<typeof Axis>;
+
+/** Constraint definition for attach (face-to-face with offset) */
+export const AttachConstraint = z.object({
+  type: z.literal("attach"),
+  childFace: BoxFace.describe("Face of the child entity to attach"),
+  parentFace: BoxFace.describe("Face of the parent entity to attach to"),
+  offset: z.number().optional().describe("Offset along face normal in meters"),
+});
+export type AttachConstraint = z.infer<typeof AttachConstraint>;
+
+/** Constraint definition for align (align centers on axis) */
+export const AlignConstraint = z.object({
+  type: z.literal("align"),
+  axis: Axis.describe("Axis to align on"),
+  offset: z.number().optional().describe("Offset from parent center on axis"),
+});
+export type AlignConstraint = z.infer<typeof AlignConstraint>;
+
+/** Constraint definition for center_on (center on parent in XZ plane) */
+export const CenterOnConstraint = z.object({
+  type: z.literal("center_on"),
+  axes: z.array(Axis).optional().describe("Axes to center on, defaults to [x, z]"),
+});
+export type CenterOnConstraint = z.infer<typeof CenterOnConstraint>;
+
+/** Constraint definition for distance (maintain distance from parent) */
+export const DistanceConstraint = z.object({
+  type: z.literal("distance"),
+  axis: Axis.describe("Axis to maintain distance on"),
+  value: z.union([z.number(), Expression]).describe("Distance value or expression"),
+});
+export type DistanceConstraint = z.infer<typeof DistanceConstraint>;
+
+/** Union of all constraint types */
+export const Constraint = z.discriminatedUnion("type", [
+  AttachConstraint,
+  AlignConstraint,
+  CenterOnConstraint,
+  DistanceConstraint,
+]);
+export type Constraint = z.infer<typeof Constraint>;
+
+// =============================================================================
+// Command Schemas (27 commands)
 // =============================================================================
 
 /** Base command header */
@@ -276,6 +345,61 @@ export const CheckpointCommand = CommandHeader.extend({
 });
 export type CheckpointCommand = z.infer<typeof CheckpointCommand>;
 
+// --- Parameter Commands (2) ---
+
+export const SetParamCommand = CommandHeader.extend({
+  type: z.literal("set_param"),
+  name: ParamName.describe("Parameter name"),
+  value: ParamValue.describe("Parameter value"),
+});
+export type SetParamCommand = z.infer<typeof SetParamCommand>;
+
+export const DeleteParamCommand = CommandHeader.extend({
+  type: z.literal("delete_param"),
+  name: ParamName.describe("Parameter name to delete"),
+});
+export type DeleteParamCommand = z.infer<typeof DeleteParamCommand>;
+
+// --- Constraint Commands (4) ---
+
+export const SetConstraintCommand = CommandHeader.extend({
+  type: z.literal("set_constraint"),
+  entityId: EntityId.describe("Entity to constrain"),
+  parentId: EntityId.describe("Parent entity to constrain to"),
+  constraint: Constraint.describe("Constraint definition"),
+});
+export type SetConstraintCommand = z.infer<typeof SetConstraintCommand>;
+
+export const RemoveConstraintCommand = CommandHeader.extend({
+  type: z.literal("remove_constraint"),
+  entityId: EntityId.describe("Entity to remove constraint from"),
+  constraintType: z.enum(["attach", "align", "center_on", "distance"]).optional()
+    .describe("Specific constraint type to remove, or all if omitted"),
+});
+export type RemoveConstraintCommand = z.infer<typeof RemoveConstraintCommand>;
+
+export const SetParentCommand = CommandHeader.extend({
+  type: z.literal("set_parent"),
+  entityId: EntityId.describe("Entity to parent"),
+  parentId: EntityId.describe("New parent entity"),
+});
+export type SetParentCommand = z.infer<typeof SetParentCommand>;
+
+export const ClearParentCommand = CommandHeader.extend({
+  type: z.literal("clear_parent"),
+  entityId: EntityId.describe("Entity to unparent"),
+});
+export type ClearParentCommand = z.infer<typeof ClearParentCommand>;
+
+// --- Name Command (1) ---
+
+export const SetNameCommand = CommandHeader.extend({
+  type: z.literal("set_name"),
+  entityId: EntityId.describe("Entity to name"),
+  name: z.string().describe("Name for the entity"),
+});
+export type SetNameCommand = z.infer<typeof SetNameCommand>;
+
 // =============================================================================
 // Command Union
 // =============================================================================
@@ -302,6 +426,13 @@ export const Command = z.discriminatedUnion("type", [
   ChamferCommand,
   SetMaterialCommand,
   CheckpointCommand,
+  SetParamCommand,
+  DeleteParamCommand,
+  SetConstraintCommand,
+  RemoveConstraintCommand,
+  SetParentCommand,
+  ClearParentCommand,
+  SetNameCommand,
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -328,6 +459,13 @@ export const CommandType = z.enum([
   "chamfer",
   "set_material",
   "checkpoint",
+  "set_param",
+  "delete_param",
+  "set_constraint",
+  "remove_constraint",
+  "set_parent",
+  "clear_parent",
+  "set_name",
 ]);
 export type CommandType = z.infer<typeof CommandType>;
 
@@ -370,12 +508,32 @@ export const GetSurfaceAreaQuery = z.object({
 });
 export type GetSurfaceAreaQuery = z.infer<typeof GetSurfaceAreaQuery>;
 
+export const GetParamQuery = z.object({
+  type: z.literal("get_param"),
+  name: ParamName,
+});
+export type GetParamQuery = z.infer<typeof GetParamQuery>;
+
+export const ListParamsQuery = z.object({
+  type: z.literal("list_params"),
+});
+export type ListParamsQuery = z.infer<typeof ListParamsQuery>;
+
+export const GetConstraintsQuery = z.object({
+  type: z.literal("get_constraints"),
+  entityId: EntityId,
+});
+export type GetConstraintsQuery = z.infer<typeof GetConstraintsQuery>;
+
 export const Query = z.discriminatedUnion("type", [
   GetEntityQuery,
   ListEntitiesQuery,
   GetBoundsQuery,
   GetVolumeQuery,
   GetSurfaceAreaQuery,
+  GetParamQuery,
+  ListParamsQuery,
+  GetConstraintsQuery,
 ]);
 export type Query = z.infer<typeof Query>;
 

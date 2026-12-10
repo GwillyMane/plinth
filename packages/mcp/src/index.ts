@@ -64,7 +64,11 @@ const TOOLS: Tool[] = [
       "Execute one or more commands that modify the Plinth document. " +
       "Commands include creating primitives (box, sphere, cylinder, cone, torus), " +
       "transforms (translate, rotate, scale), boolean operations (union, subtract, intersect), " +
-      "and organization (delete, clone, group, ungroup).",
+      "organization (delete, clone, group, ungroup), " +
+      "parameters (set_param, delete_param for parametric modeling), " +
+      "constraints (set_constraint with attach/align/center_on/distance, remove_constraint), " +
+      "parenting (set_parent, clear_parent), and naming (set_name). " +
+      "When set_param is called, all constraints are automatically resolved in topological order.",
     inputSchema: schemas.studio_run.input as Tool["inputSchema"],
   },
   {
@@ -72,7 +76,7 @@ const TOOLS: Tool[] = [
     description:
       "Query the current state of the Plinth document without modifying it. " +
       "Queries include getting entity details, listing entities, getting bounds, " +
-      "volume, and surface area.",
+      "volume, surface area, parameters (get_param, list_params), and constraints (get_constraints).",
     inputSchema: schemas.studio_query.input as Tool["inputSchema"],
   },
   {
@@ -158,6 +162,16 @@ function handleStudioRun(input: unknown): StudioRunResult {
                 : "intersect",
         });
       }
+
+      if (command.type === "set_name") {
+        entityNames.set(command.entityId, command.name);
+      }
+
+      if (command.type === "delete") {
+        for (const id of command.entityIds) {
+          entityNames.delete(id);
+        }
+      }
     } catch (err) {
       errors.push({
         commandId: command.id,
@@ -194,6 +208,9 @@ interface StudioQueryResult {
   };
   volume?: number;
   surfaceArea?: number;
+  param?: { name: string; value: number };
+  params?: Array<{ name: string; value: number }>;
+  constraints?: Array<{ parentId: string; constraint: { type: string } }>;
 }
 
 function handleStudioQuery(input: unknown): StudioQueryResult {
@@ -289,6 +306,32 @@ function handleStudioQuery(input: unknown): StudioQueryResult {
         }
         break;
       }
+
+      case "get_param": {
+        const value = document.getParam(query.name);
+        if (value !== undefined) {
+          result.param = { name: query.name, value };
+        }
+        break;
+      }
+
+      case "list_params": {
+        const params = document.getAllParams();
+        result.params = [];
+        for (const [name, value] of params) {
+          result.params.push({ name, value });
+        }
+        break;
+      }
+
+      case "get_constraints": {
+        const constraints = document.getConstraints(query.entityId);
+        result.constraints = constraints.map((c) => ({
+          parentId: c.parentId,
+          constraint: { type: c.constraint.type },
+        }));
+        break;
+      }
     }
   }
 
@@ -312,8 +355,11 @@ function handleStudioVerify(input: unknown): StudioVerifyResult {
 
   const config: CheckConfig = {};
   const namesCtx: NamesContext = { entityNames };
+  const constraintCtx = {
+    getConstraints: (entityId: string) => document.getConstraints(entityId),
+  };
 
-  const result = verifyDocument(document, config, booleanContexts, namesCtx);
+  const result = verifyDocument(document, config, booleanContexts, namesCtx, constraintCtx);
 
   return {
     passed: result.passed,

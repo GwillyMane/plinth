@@ -200,9 +200,7 @@ describe("Real Geometry Evaluation", () => {
       expect(() => {
         apply({
           type: "fillet",
-          entityId: makeId(2),
-          sourceId: boxId,
-          edges: [],
+          entityId: boxId,
           radius: 0.1,
         });
       }).toThrow(NotImplementedError);
@@ -219,9 +217,7 @@ describe("Real Geometry Evaluation", () => {
       expect(() => {
         apply({
           type: "chamfer",
-          entityId: makeId(2),
-          sourceId: boxId,
-          edges: [],
+          entityId: boxId,
           distance: 0.1,
         });
       }).toThrow(NotImplementedError);

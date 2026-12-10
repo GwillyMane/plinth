@@ -4,6 +4,11 @@ export default defineConfig({
   test: {
     globals: false,
     include: ["packages/**/*.test.ts", "apps/**/*.test.ts"],
+    exclude: [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/spike-*.test.ts", // Spike tests are run in dedicated CI jobs
+    ],
     testTimeout: 30000,
     hookTimeout: 30000,
   },

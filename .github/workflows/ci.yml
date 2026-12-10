@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  typecheck-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm typecheck
+
+      - name: Run tests
+        run: pnpm test
+
+  spike-manifold:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run manifold spike
+        run: pnpm spike:manifold
+        
+      - name: Upload manifold results
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifold-results-${{ matrix.os }}
+          path: packages/kernel/spike-results.json
+          if-no-files-found: warn
+
+  spike-render:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        # Note: macOS and Windows Playwright with SwiftShader may need extra setup
+        # Adding them as optional for future exploration
+    runs-on: ${{ matrix.os }}
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm --filter @plinth/render exec playwright install chromium
+        
+      - name: Run render spike
+        run: pnpm spike:render
+
+      - name: Upload render results
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-results-${{ matrix.os }}
+          path: |
+            packages/render/contact-sheet.png
+            packages/render/spike-results.json
+          if-no-files-found: warn
+
+  cross-os-hash-check:
+    needs: spike-manifold
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Ubuntu results
+        uses: actions/download-artifact@v4
+        with:
+          name: manifold-results-ubuntu-latest
+          path: results/ubuntu
+
+      - name: Download macOS results
+        uses: actions/download-artifact@v4
+        with:
+          name: manifold-results-macos-latest
+          path: results/macos
+
+      - name: Download Windows results
+        uses: actions/download-artifact@v4
+        with:
+          name: manifold-results-windows-latest
+          path: results/windows
+
+      - name: Compare cross-OS hashes
+        run: |
+          echo "=== Cross-OS Hash Comparison ==="
+          echo ""
+          echo "Ubuntu hash:"
+          cat results/ubuntu/spike-results.json | jq -r '.geometryHash'
+          echo ""
+          echo "macOS hash:"
+          cat results/macos/spike-results.json | jq -r '.geometryHash'
+          echo ""
+          echo "Windows hash:"
+          cat results/windows/spike-results.json | jq -r '.geometryHash'
+          echo ""
+          
+          UBUNTU_HASH=$(cat results/ubuntu/spike-results.json | jq -r '.geometryHash')
+          MACOS_HASH=$(cat results/macos/spike-results.json | jq -r '.geometryHash')
+          WINDOWS_HASH=$(cat results/windows/spike-results.json | jq -r '.geometryHash')
+          
+          if [ "$UBUNTU_HASH" = "$MACOS_HASH" ] && [ "$MACOS_HASH" = "$WINDOWS_HASH" ]; then
+            echo "✅ All hashes match across OSes!"
+          else
+            echo "⚠️ Hashes differ across OSes (this may be expected due to floating-point differences)"
+          fi

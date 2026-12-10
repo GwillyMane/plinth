@@ -4,6 +4,71 @@
 
 Plinth is designed from the ground up for AI agents. Instead of a traditional GUI, it exposes a comprehensive API via the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/), making it a natural fit for LLM-powered workflows. Think of it as a Blender alternative that speaks agent-native.
 
+## Quickstart
+
+### Installation
+
+```bash
+# Clone the repository
+git clone https://github.com/GwillyMane/plinth.git
+cd plinth
+
+# Install dependencies
+pnpm install
+
+# Build all packages
+pnpm -r build
+```
+
+### Running the MCP Server
+
+```bash
+# Start the MCP server (stdio)
+cd packages/mcp
+npx tsx src/cli.ts
+```
+
+### MCP Client Configuration
+
+Add to your Claude Desktop or Cursor config file:
+
+**macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
+**Windows**: `%APPDATA%/Claude/claude_desktop_config.json`
+
+```json
+{
+  "mcpServers": {
+    "plinth": {
+      "command": "npx",
+      "args": ["tsx", "/path/to/plinth/packages/mcp/src/cli.ts"]
+    }
+  }
+}
+```
+
+For Cursor, add to your `.cursor/mcp.json`:
+
+```json
+{
+  "servers": {
+    "plinth": {
+      "command": "npx",
+      "args": ["tsx", "/path/to/plinth/packages/mcp/src/cli.ts"]
+    }
+  }
+}
+```
+
+### Available Tools
+
+| Tool | Description |
+|------|-------------|
+| `studio_run` | Execute commands that modify the document (create_box, translate, etc.) |
+| `studio_query` | Query document state (entity count, bounds, volume, etc.) |
+| `studio_verify` | Run verification checks (floating, interpenetration, scale, etc.) |
+| `studio_render` | Render views of the document |
+| `studio_export` | Export to file formats (GLB, glTF) |
+
 ## Philosophy
 
 - **Agent-first**: Every operation is exposed via MCP stdio protocol

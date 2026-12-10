@@ -260,7 +260,8 @@ function checkDegenerate(entity: Entity): Finding | null {
 function checkFloating(
   entity: Entity,
   allEntities: Map<EntityId, Entity>,
-  config: CheckConfig
+  config: CheckConfig,
+  skipContactGapEntities = false
 ): Finding | null {
   if (!entity.bounds) return null;
   if (entity.type === "group") return null;
@@ -294,6 +295,10 @@ function checkFloating(
     }
 
     if (!hasSupport) {
+      if (skipContactGapEntities && hasContactGapFinding(entity, allEntities, config)) {
+        return null;
+      }
+
       const deltaY = groundY - entity.bounds.min[1];
       return {
         check: "floating",
@@ -308,7 +313,11 @@ function checkFloating(
   return null;
 }
 
-/** Check for contact gaps */
+/** Contact gap configuration */
+const CONTACT_GAP_MIN = 0.01;  // 1cm minimum gap to trigger
+const CONTACT_GAP_MAX = 0.30;  // 30cm maximum gap to trigger
+
+/** Check for contact gaps - returns gap info for precedence handling */
 function checkContactGap(
   entity: Entity,
   allEntities: Map<EntityId, Entity>,
@@ -317,7 +326,6 @@ function checkContactGap(
   if (!entity.bounds) return null;
 
   const tolerance = config.contactTolerance ?? 0.001;
-  const maxGap = 0.1;
 
   for (const [otherId, other] of allEntities) {
     if (otherId === entity.id) continue;
@@ -341,18 +349,48 @@ function checkContactGap(
         Math.abs(entity.bounds.max[2] - other.bounds.min[2])
       );
 
-      if (gap > tolerance && gap < maxGap) {
+      if (gap > tolerance && gap >= CONTACT_GAP_MIN && gap <= CONTACT_GAP_MAX) {
+        const deltaToClose = computeDeltaToClose(entity.bounds, other.bounds);
         return {
           check: "contact_gap",
           entityId: entity.id,
-          severity: "info",
-          message: `Gap of ${(gap * 1000).toFixed(1)}mm between this entity and ${otherId}`,
+          severity: "warning",
+          message: `Gap of ${(gap * 1000).toFixed(1)}mm to nearest surface (${otherId})`,
+          suggestedFix: createTranslateFixCommand(entity.id, deltaToClose, 0),
         };
       }
     }
   }
 
   return null;
+}
+
+/** Compute delta to close gap between two bounding boxes */
+function computeDeltaToClose(entityBbox: BoundingBox, otherBbox: BoundingBox): Vec3 {
+  const gaps = [
+    { axis: 0 as const, dir: -1, gap: entityBbox.min[0] - otherBbox.max[0] },
+    { axis: 0 as const, dir: 1, gap: otherBbox.min[0] - entityBbox.max[0] },
+    { axis: 1 as const, dir: -1, gap: entityBbox.min[1] - otherBbox.max[1] },
+    { axis: 1 as const, dir: 1, gap: otherBbox.min[1] - entityBbox.max[1] },
+    { axis: 2 as const, dir: -1, gap: entityBbox.min[2] - otherBbox.max[2] },
+    { axis: 2 as const, dir: 1, gap: otherBbox.min[2] - entityBbox.max[2] },
+  ].filter(g => g.gap > 0);
+
+  if (gaps.length === 0) return [0, 0, 0];
+
+  const smallest = gaps.reduce((a, b) => a.gap < b.gap ? a : b);
+  const delta: Vec3 = [0, 0, 0];
+  delta[smallest.axis] = smallest.dir * smallest.gap;
+  return delta;
+}
+
+/** Check if entity has a contact_gap finding (for precedence) */
+function hasContactGapFinding(
+  entity: Entity,
+  allEntities: Map<EntityId, Entity>,
+  config: CheckConfig
+): boolean {
+  return checkContactGap(entity, allEntities, config) !== null;
 }
 
 /** Check for interpenetration */
@@ -565,6 +603,8 @@ export function verifyDocument(
   const findings: Finding[] = [];
   const entities = doc.getAllEntities();
 
+  const bothContactGapAndFloating = checks.includes("contact_gap") && checks.includes("floating");
+
   for (const [_id, entity] of entities) {
     if (checks.includes("manifold")) {
       const finding = checkManifold(entity);
@@ -576,13 +616,13 @@ export function verifyDocument(
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("floating")) {
-      const finding = checkFloating(entity, entities, config);
+    if (checks.includes("contact_gap")) {
+      const finding = checkContactGap(entity, entities, config);
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("contact_gap")) {
-      const finding = checkContactGap(entity, entities, config);
+    if (checks.includes("floating")) {
+      const finding = checkFloating(entity, entities, config, bothContactGapAndFloating);
       if (finding) findings.push(finding);
     }
 
@@ -632,6 +672,7 @@ export function verifyEntities(
 ): VerifyResult {
   const checks = config.checks ?? DEFAULT_CHECKS;
   const findings: Finding[] = [];
+  const bothContactGapAndFloating = checks.includes("contact_gap") && checks.includes("floating");
 
   for (const [_id, entity] of entities) {
     if (checks.includes("manifold")) {
@@ -644,13 +685,13 @@ export function verifyEntities(
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("floating")) {
-      const finding = checkFloating(entity, entities, config);
+    if (checks.includes("contact_gap")) {
+      const finding = checkContactGap(entity, entities, config);
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("contact_gap")) {
-      const finding = checkContactGap(entity, entities, config);
+    if (checks.includes("floating")) {
+      const finding = checkFloating(entity, entities, config, bothContactGapAndFloating);
       if (finding) findings.push(finding);
     }
 

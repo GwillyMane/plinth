@@ -8,7 +8,7 @@ import {
   type Entity,
   type Command,
 } from "./index.js";
-import { newEntityId, newCommandId, canonicalJson } from "@plinth/schema";
+import { newEntityId, newCommandId, canonicalJson as _canonicalJson } from "@plinth/schema";
 
 describe("@plinth/core", () => {
   describe("EventBus", () => {
@@ -415,12 +415,12 @@ describe("@plinth/core", () => {
 
       it("updates hashes on undo", () => {
         const doc = new Document();
-        const initialLogHash = doc.logHash;
+        const _initialLogHash = doc.logHash;
         const initialGeoHash = doc.geoHash;
 
         doc.apply(makeCommand("create_box", { seq: 0 }));
         const afterApplyLogHash = doc.logHash;
-        const afterApplyGeoHash = doc.geoHash;
+        const _afterApplyGeoHash = doc.geoHash;
 
         doc.undo();
 
@@ -793,7 +793,7 @@ describe("@plinth/core", () => {
       doc.undo();
       doc.undo();
 
-      for (const cmd of commands) {
+      for (const _cmd of commands) {
         doc.redo();
       }
 

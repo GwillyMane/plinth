@@ -244,7 +244,7 @@ async function runRenderSpike(): Promise<SpikeResults> {
       window.renderComplete = false;
       
       // Re-render all views
-      const cameraConfigs = [
+      const _cameraConfigs = [
         { type: 'ortho', pos: [0, 0, 5] },
         { type: 'ortho', pos: [5, 0, 0] },
         { type: 'ortho', pos: [0, 5, 0] },
@@ -252,7 +252,7 @@ async function runRenderSpike(): Promise<SpikeResults> {
       ];
       
       const renderer = document.querySelector('canvas')!.parentElement!.querySelector('canvas') as HTMLCanvasElement;
-      const gl = (renderer as any).__proto__.constructor;
+      const _gl = Object.getPrototypeOf(renderer).constructor;
       
       window.renderComplete = true;
     });

@@ -15,8 +15,8 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   Document,
-  computeLogHash,
-  computeGeoHash,
+  computeLogHash as _computeLogHash,
+  computeGeoHash as _computeGeoHash,
   computeVertexHash,
   type Command,
 } from "./index.js";
@@ -175,7 +175,7 @@ describe("Cross-OS Replay Hash", () => {
       doc.apply(cmd);
     }
 
-    const originalLogHash = doc.logHash;
+    const _originalLogHash = doc.logHash;
     const originalGeoHash = doc.geoHash;
 
     for (let i = 0; i < DETERMINISTIC_COMMANDS.length; i++) {

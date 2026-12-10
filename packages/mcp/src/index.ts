@@ -178,7 +178,9 @@ function handleStudioRun(input: unknown): StudioRunResult {
       if (
         command.type === "create_box" ||
         command.type === "create_sphere" ||
-        command.type === "create_cylinder"
+        command.type === "create_cylinder" ||
+        command.type === "create_cone" ||
+        command.type === "create_torus"
       ) {
         const name = (command as { name?: string }).name;
         if (name) {
@@ -436,6 +438,7 @@ interface StudioRenderResult {
   sizeKb?: number;
   width?: number;
   height?: number;
+  labels?: string[];
   error?: string;
 }
 
@@ -523,6 +526,11 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
       outputPath: renderInput.outputPath,
     });
     
+    // Collect rendered labels from entities with names
+    const labels = renderEntities
+      .filter(e => e.name)
+      .map(e => e.name!);
+    
     return {
       success: true,
       base64Png: result.base64Png,
@@ -530,6 +538,7 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
       sizeKb: result.sizeKb,
       width: result.width,
       height: result.height,
+      labels,
     };
   } catch (err) {
     return {
@@ -594,6 +603,7 @@ export function createServer(): Server {
                   sizeKb: renderResult.sizeKb,
                   width: renderResult.width,
                   height: renderResult.height,
+                  labels: renderResult.labels,
                 }, null, 2),
               },
             ],

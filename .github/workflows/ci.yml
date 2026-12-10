@@ -125,15 +125,27 @@ jobs:
 
       - name: Run render spike in container
         run: |
-          # Run the container and copy outputs back
-          docker run --name spike-container plinth-render-spike
+          set +e  # Don't exit on error - we need to capture exit code and copy outputs
           
-          # Copy results from container
+          # Run the container
+          docker run --name spike-container plinth-render-spike
+          SPIKE_EXIT=$?
+          
+          set -e  # Re-enable exit on error
+          
+          # Copy results from container (before cleanup)
           docker cp spike-container:/app/packages/render/contact-sheet.png ./contact-sheet-container.png || true
           docker cp spike-container:/app/packages/render/spike-results.json ./spike-results-container.json || true
           
           # Clean up
           docker rm spike-container
+          
+          # Fail on spike exit code BEFORE checking for outputs
+          if [ $SPIKE_EXIT -ne 0 ]; then
+            echo "❌ Spike failed with exit code $SPIKE_EXIT"
+            exit $SPIKE_EXIT
+          fi
+          echo "✅ Spike completed successfully"
 
       - name: Verify container output
         run: |

@@ -1,5 +1,6 @@
 # Minimal Dockerfile for running render spike with Playwright
-FROM mcr.microsoft.com/playwright:v1.48.0-noble
+# Pin to exact version matching pnpm-lock.yaml
+FROM mcr.microsoft.com/playwright:v1.65.2-noble
 
 WORKDIR /app
 

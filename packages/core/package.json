@@ -20,7 +20,8 @@
     "spike:replay": "tsx src/spike-replay.ts"
   },
   "dependencies": {
-    "@plinth/schema": "workspace:*"
+    "@plinth/schema": "workspace:*",
+    "@plinth/kernel": "workspace:*"
   },
   "devDependencies": {
     "tsx": "^4.19.0",

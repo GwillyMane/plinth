@@ -50,6 +50,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@plinth/kernel':
+        specifier: workspace:*
+        version: link:../kernel
       '@plinth/schema':
         specifier: workspace:*
         version: link:../schema

@@ -1,6 +1,6 @@
 /**
  * @plinth/kernel - Manifold-3d wrapper for geometry operations
- * 
+ *
  * Units: meters, Y-up, right-handed coordinate system
  * Browser/worker compatible (no Node-only APIs in core exports)
  */
@@ -18,6 +18,8 @@ export interface MeshData {
   vertices: Float32Array;
   indices: Uint32Array;
 }
+
+export * from "./geometry.js";
 
 /** Hash mesh vertices for determinism checking (quantized to 1 µm) */
 export function hashMeshVertices(vertices: Float32Array): string {

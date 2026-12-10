@@ -9,6 +9,7 @@
  * - Named checkpoints
  * - logHash: hash of command log for replay verification
  * - geoHash: hash of geometry state quantized to 1 µm
+ * - Real geometry evaluation via manifold-3d
  */
 
 import {
@@ -25,6 +26,18 @@ import {
   ORIGIN,
   UNIT_SCALE,
 } from "@plinth/schema";
+
+import { GeometryEvaluator, type EntitySpec } from "./evaluator.js";
+
+export { GeometryEvaluator } from "./evaluator.js";
+
+/** Error thrown when a command is not implemented */
+export class NotImplementedError extends Error {
+  constructor(commandType: string) {
+    super(`Command '${commandType}' is not implemented`);
+    this.name = "NotImplementedError";
+  }
+}
 
 // =============================================================================
 // Types
@@ -46,7 +59,7 @@ export interface EntityConstraint {
 /** Entity in the document */
 export interface Entity {
   id: EntityId;
-  type: "box" | "sphere" | "cylinder" | "cone" | "torus" | "group" | "mesh";
+  type: "box" | "sphere" | "cylinder" | "cone" | "torus" | "group" | "mesh" | "profile" | "extrusion" | "revolution";
   transform: Transform;
   material?: Material;
   bounds?: BoundingBox;
@@ -56,9 +69,45 @@ export interface Entity {
   meshData?: {
     vertices: Float32Array;
     indices: Uint32Array;
+    normals?: Float32Array;
   };
   name?: string;
   constraints?: EntityConstraint[];
+  /** Volume in m³ (computed from real geometry) */
+  volume?: number;
+  /** Surface area in m² (computed from real geometry) */
+  surfaceArea?: number;
+  /** Whether entity has been evaluated to real geometry */
+  evaluated?: boolean;
+  /** Boolean operation that created this entity */
+  booleanOp?: {
+    type: "union" | "subtract" | "intersect";
+    operands?: EntityId[];
+    target?: EntityId;
+    tools?: EntityId[];
+  };
+  /** Profile definition for 2D shapes */
+  profileDef?: {
+    start: [number, number];
+    segments: Array<{ type: "line" | "arc"; to: [number, number]; center?: [number, number] }>;
+    closed?: boolean;
+  };
+  /** Source profile for extrusions/revolutions */
+  sourceProfileId?: EntityId;
+  /** Extrusion parameters */
+  extrudeParams?: { height: number; taper?: number; twist?: number };
+  /** Revolution parameters */
+  revolveParams?: { angle: number; segments?: number };
+  /** Modifier stack */
+  modifiers?: Array<{
+    type: "array" | "mirror" | "bevel";
+    count?: number;
+    offset?: Vec3;
+    plane?: "xy" | "xz" | "yz";
+    merge?: boolean;
+    width?: number;
+    segments?: number;
+  }>;
 }
 
 /** Checkpoint for undo/redo navigation */
@@ -225,6 +274,7 @@ export class EventBus {
 
 export class Document {
   readonly bus = new EventBus();
+  readonly evaluator = new GeometryEvaluator();
 
   private commandLog: Command[] = [];
   private undoStack: Command[] = [];
@@ -233,6 +283,8 @@ export class Document {
   private params = new Map<string, number>();
   private checkpoints: Checkpoint[] = [];
   private nextSeq = 0;
+  private pendingEvaluation = new Set<EntityId>();
+  private evaluationPromise: Promise<void> | null = null;
 
   private _logHash = "00000000";
   private _geoHash = "00000000";
@@ -251,6 +303,13 @@ export class Document {
 
   get entityCount(): number {
     return this.entities.size;
+  }
+
+  /**
+   * Check if all entities have been evaluated to real geometry
+   */
+  get isFullyEvaluated(): boolean {
+    return this.pendingEvaluation.size === 0;
   }
 
   /**
@@ -316,6 +375,76 @@ export class Document {
         timestamp: Date.now(),
       });
     }
+  }
+
+  /**
+   * Evaluate all pending entities to real geometry.
+   * Returns timing info for performance monitoring.
+   */
+  async evaluate(): Promise<{ totalMs: number; entityCount: number }> {
+    const startTime = performance.now();
+    const entitiesToEvaluate = [...this.pendingEvaluation];
+
+    // Build entity specs
+    const specs = new Map<EntityId, EntitySpec>();
+    for (const id of entitiesToEvaluate) {
+      const entity = this.entities.get(id);
+      if (!entity) continue;
+
+      const spec: EntitySpec = {
+        id: entity.id,
+        type: entity.type as EntitySpec["type"],
+        transform: entity.transform,
+        primitiveParams: entity.primitiveParams,
+        booleanOp: entity.booleanOp,
+        sourceProfileId: entity.sourceProfileId,
+        extrudeParams: entity.extrudeParams,
+        revolveParams: entity.revolveParams,
+        profileDef: entity.profileDef,
+        modifiers: entity.modifiers,
+      };
+      specs.set(id, spec);
+    }
+
+    // Evaluate in dependency order
+    for (const id of entitiesToEvaluate) {
+      const spec = specs.get(id);
+      if (!spec) continue;
+
+      try {
+        const result = await this.evaluator.evaluateWithDeps(spec, specs);
+
+        const entity = this.entities.get(id);
+        if (entity && result.meshData && result.info) {
+          entity.meshData = result.meshData;
+          entity.volume = result.info.volume;
+          entity.surfaceArea = result.info.surfaceArea;
+          entity.bounds = {
+            min: [result.info.bounds.min.x, result.info.bounds.min.y, result.info.bounds.min.z],
+            max: [result.info.bounds.max.x, result.info.bounds.max.y, result.info.bounds.max.z],
+          };
+          entity.evaluated = true;
+        }
+
+        this.pendingEvaluation.delete(id);
+      } catch (err) {
+        console.error(`Failed to evaluate entity ${id}:`, err);
+      }
+    }
+
+    // Update geo hash with real mesh data
+    this._geoHash = computeGeoHash(this.entities);
+
+    const totalMs = performance.now() - startTime;
+    return { totalMs, entityCount: entitiesToEvaluate.length };
+  }
+
+  /**
+   * Invalidate an entity's geometry (mark for re-evaluation)
+   */
+  invalidateGeometry(entityId: EntityId): void {
+    this.evaluator.invalidate(entityId);
+    this.pendingEvaluation.add(entityId);
   }
 
   /**
@@ -534,6 +663,7 @@ export class Document {
           primitiveParams: { size: command.size },
           bounds: this.computeBoxBounds(command.size, command.center),
         });
+        this.pendingEvaluation.add(command.entityId);
         break;
 
       case "create_sphere":
@@ -548,6 +678,7 @@ export class Document {
           primitiveParams: { radius: command.radius, segments: command.segments },
           bounds: this.computeSphereBounds(command.radius, command.center),
         });
+        this.pendingEvaluation.add(command.entityId);
         break;
 
       case "create_cylinder":
@@ -570,6 +701,7 @@ export class Document {
             command.center
           ),
         });
+        this.pendingEvaluation.add(command.entityId);
         break;
 
       case "create_cone":
@@ -594,6 +726,7 @@ export class Document {
             command.center
           ),
         });
+        this.pendingEvaluation.add(command.entityId);
         break;
 
       case "create_torus":
@@ -617,6 +750,7 @@ export class Document {
             command.center
           ),
         });
+        this.pendingEvaluation.add(command.entityId);
         break;
 
       case "translate": {
@@ -720,7 +854,19 @@ export class Document {
 
       case "boolean_union":
       case "boolean_subtract":
-      case "boolean_intersect":
+      case "boolean_intersect": {
+        const booleanOp: Entity["booleanOp"] = {
+          type: command.type === "boolean_union" ? "union" :
+                command.type === "boolean_subtract" ? "subtract" : "intersect",
+        };
+
+        if (command.type === "boolean_subtract") {
+          booleanOp.target = command.target;
+          booleanOp.tools = [...command.tools];
+        } else {
+          booleanOp.operands = [...command.operands];
+        }
+
         this.entities.set(command.entityId, {
           id: command.entityId,
           type: "mesh",
@@ -729,7 +875,11 @@ export class Document {
             rotation: [...IDENTITY_QUATERNION],
             scale: [...UNIT_SCALE],
           },
+          booleanOp,
         });
+
+        this.pendingEvaluation.add(command.entityId);
+
         if (command.deleteOperands) {
           if (command.type === "boolean_subtract") {
             this.entities.delete(command.target);
@@ -743,23 +893,54 @@ export class Document {
           }
         }
         break;
+      }
 
-      case "extrude":
-      case "revolve":
+      case "extrude": {
+        // direction encodes both direction and magnitude (height)
+        const dir = command.direction;
+        const height = Math.sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+
         this.entities.set(command.entityId, {
           id: command.entityId,
-          type: "mesh",
+          type: "extrusion",
           transform: {
             position: [...ORIGIN],
             rotation: [...IDENTITY_QUATERNION],
             scale: [...UNIT_SCALE],
           },
+          sourceProfileId: command.sourceId,
+          extrudeParams: {
+            height,
+          },
         });
+        this.pendingEvaluation.add(command.entityId);
         break;
+      }
+
+      case "revolve": {
+        this.entities.set(command.entityId, {
+          id: command.entityId,
+          type: "revolution",
+          transform: {
+            position: [...ORIGIN],
+            rotation: [...IDENTITY_QUATERNION],
+            scale: [...UNIT_SCALE],
+          },
+          sourceProfileId: command.sourceId,
+          revolveParams: {
+            angle: command.angle,
+            segments: command.segments,
+          },
+        });
+        this.pendingEvaluation.add(command.entityId);
+        break;
+      }
 
       case "fillet":
+        throw new NotImplementedError("fillet");
+
       case "chamfer":
-        break;
+        throw new NotImplementedError("chamfer");
 
       case "checkpoint":
         break;

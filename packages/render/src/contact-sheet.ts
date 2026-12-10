@@ -102,9 +102,19 @@ function generateHtml(
     const warningColor = 0xffa500;
     const errorColor = 0xff3333;
     
+    // Hash function for stable colors
+    function hashId(id) {
+      let hash = 0;
+      for (let i = 0; i < id.length; i++) {
+        const char = id.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash;
+      }
+      return Math.abs(hash);
+    }
+
     // Create meshes for entities
     const entityMeshes = [];
-    let colorIndex = 0;
     
     entities.forEach((entity, idx) => {
       if (!entity.bounds) return;
@@ -141,8 +151,9 @@ function generateHtml(
       } else if (entity.color) {
         color = new THREE.Color(entity.color[0], entity.color[1], entity.color[2]);
       } else {
-        color = colorPalette[colorIndex % colorPalette.length];
-        colorIndex++;
+        // Stable color based on entity id hash
+        const colorIdx = hashId(entity.id) % colorPalette.length;
+        color = colorPalette[colorIdx];
       }
       
       const material = new THREE.MeshStandardMaterial({ 
@@ -154,9 +165,8 @@ function generateHtml(
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(center[0], center[1], center[2]);
       
-      // Format label: name (short_id)
-      const shortId = entity.id.slice(0, 4);
-      const label = entity.name ? entity.name + ' (' + shortId + ')' : shortId;
+      // Label: name only (no id suffix)
+      const label = entity.name || '';
       mesh.name = label;
       mesh.userData = { 
         id: entity.id, 

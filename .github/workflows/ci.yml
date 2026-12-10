@@ -77,7 +77,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        # Note: macOS and Windows Playwright with SwiftShader may need extra setup
     runs-on: ${{ matrix.os }}
     
     steps:
@@ -114,6 +113,49 @@ jobs:
             packages/render/spike-results.json
           if-no-files-found: warn
 
+  spike-render-container:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build container
+        run: docker build -t plinth-render-spike .
+
+      - name: Run render spike in container
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}/packages/render:/app/packages/render \
+            plinth-render-spike
+
+      - name: Verify container output
+        run: |
+          if [ -f packages/render/contact-sheet.png ]; then
+            echo "✅ Contact sheet generated in container"
+            ls -la packages/render/contact-sheet.png
+          else
+            echo "❌ Contact sheet not found"
+            exit 1
+          fi
+          
+          if [ -f packages/render/spike-results.json ]; then
+            echo "✅ Spike results generated in container"
+            cat packages/render/spike-results.json | jq '.success'
+          else
+            echo "❌ Spike results not found"
+            exit 1
+          fi
+
+      - name: Upload container render results
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-results-container
+          path: |
+            packages/render/contact-sheet.png
+            packages/render/spike-results.json
+          if-no-files-found: warn
+
   cross-os-hash-check:
     needs: spike-manifold
     runs-on: ubuntu-latest
@@ -136,26 +178,68 @@ jobs:
           name: manifold-results-windows-latest
           path: results/windows
 
-      - name: Compare cross-OS hashes
+      - name: Compare cross-OS hashes and vertices
         run: |
           echo "=== Cross-OS Hash Comparison ==="
-          echo ""
-          echo "Ubuntu hash:"
-          cat results/ubuntu/spike-results.json | jq -r '.geometryHash'
-          echo ""
-          echo "macOS hash:"
-          cat results/macos/spike-results.json | jq -r '.geometryHash'
-          echo ""
-          echo "Windows hash:"
-          cat results/windows/spike-results.json | jq -r '.geometryHash'
           echo ""
           
           UBUNTU_HASH=$(cat results/ubuntu/spike-results.json | jq -r '.geometryHash')
           MACOS_HASH=$(cat results/macos/spike-results.json | jq -r '.geometryHash')
           WINDOWS_HASH=$(cat results/windows/spike-results.json | jq -r '.geometryHash')
           
+          echo "Ubuntu hash:  $UBUNTU_HASH"
+          echo "macOS hash:   $MACOS_HASH"
+          echo "Windows hash: $WINDOWS_HASH"
+          echo ""
+          
           if [ "$UBUNTU_HASH" = "$MACOS_HASH" ] && [ "$MACOS_HASH" = "$WINDOWS_HASH" ]; then
             echo "✅ All hashes match across OSes!"
           else
-            echo "⚠️ Hashes differ across OSes (this may be expected due to floating-point differences)"
+            echo "⚠️ Hashes differ across OSes"
+            echo ""
+            echo "Computing maximum vertex deviation..."
+            
+            # Extract vertex samples and compute max deviation in micrometers
+            python3 << 'EOF'
+          import json
+          import sys
+          
+          with open('results/ubuntu/spike-results.json') as f:
+              ubuntu = json.load(f)
+          with open('results/macos/spike-results.json') as f:
+              macos = json.load(f)
+          with open('results/windows/spike-results.json') as f:
+              windows = json.load(f)
+          
+          ubuntu_verts = ubuntu['vertexSample']
+          macos_verts = macos['vertexSample']
+          windows_verts = windows['vertexSample']
+          
+          max_dev = 0
+          for i in range(min(len(ubuntu_verts), len(macos_verts), len(windows_verts))):
+              dev_um = abs(ubuntu_verts[i] - macos_verts[i]) * 1_000_000
+              max_dev = max(max_dev, dev_um)
+              dev_uw = abs(ubuntu_verts[i] - windows_verts[i]) * 1_000_000
+              max_dev = max(max_dev, dev_uw)
+              dev_mw = abs(macos_verts[i] - windows_verts[i]) * 1_000_000
+              max_dev = max(max_dev, dev_mw)
+          
+          print(f"Maximum vertex deviation: {max_dev:.6f} µm")
+          if max_dev > 1.0:
+              print(f"⚠️ Deviation exceeds 1 µm tolerance")
+          else:
+              print(f"✅ Deviation within 1 µm tolerance")
+          EOF
           fi
+          
+          echo ""
+          echo "=== Volume Verification ==="
+          echo ""
+          echo "Ubuntu:"
+          cat results/ubuntu/spike-results.json | jq '{cylinderSegments, analyticTessellatedVolume, measuredVolume, volumeError, volumeCheckPassed}'
+          echo ""
+          echo "macOS:"
+          cat results/macos/spike-results.json | jq '{cylinderSegments, analyticTessellatedVolume, measuredVolume, volumeError, volumeCheckPassed}'
+          echo ""
+          echo "Windows:"
+          cat results/windows/spike-results.json | jq '{cylinderSegments, analyticTessellatedVolume, measuredVolume, volumeError, volumeCheckPassed}'

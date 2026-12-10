@@ -1,8 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { hashMeshVertices } from "./index.js";
+import { computeAnalyticVolume } from "./spike-manifold.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ManifoldModule = any;
+
+const CYLINDER_SEGMENTS = 32;
+const BOX_SIZE = 2;
+const CYLINDER_RADIUS = 0.5;
+const CYLINDER_HEIGHT_IN_BOX = 2;
 
 describe("manifold-3d spike", () => {
   it("loads manifold-3d and performs boolean operation", async () => {
@@ -11,18 +17,18 @@ describe("manifold-3d spike", () => {
     wasm.setup();
     
     // Create a box and cylinder
-    const box = wasm.Manifold.cube([2, 2, 2], true);
-    const cylinder = wasm.Manifold.cylinder(3, 0.5, 0.5, 32, true);
+    const box = wasm.Manifold.cube([BOX_SIZE, BOX_SIZE, BOX_SIZE], true);
+    const cylinder = wasm.Manifold.cylinder(3, CYLINDER_RADIUS, CYLINDER_RADIUS, CYLINDER_SEGMENTS, true);
     
     // Boolean difference
     const result = box.subtract(cylinder);
     
-    // Verify volume is in expected range
-    // Expected: 8 - π×0.25×2 ≈ 6.43
+    // Verify volume against analytic tessellated volume (not ideal circle)
     const volume: number = result.volume();
-    const expectedVolume = 8 - Math.PI * 0.25 * 2;
-    // Using 1 decimal place because cylinder is approximated with 32 segments
-    expect(volume).toBeCloseTo(expectedVolume, 1);
+    const analyticVolume = computeAnalyticVolume(BOX_SIZE, CYLINDER_RADIUS, CYLINDER_HEIGHT_IN_BOX, CYLINDER_SEGMENTS);
+    
+    // Tight tolerance: 1e-9 m³ (sub-nanoliter)
+    expect(Math.abs(volume - analyticVolume)).toBeLessThan(1e-9);
     
     // Verify we have triangles
     const mesh = result.getMesh();
@@ -42,8 +48,8 @@ describe("manifold-3d spike", () => {
     const hashes: string[] = [];
     
     for (let i = 0; i < 3; i++) {
-      const box = wasm.Manifold.cube([2, 2, 2], true);
-      const cylinder = wasm.Manifold.cylinder(3, 0.5, 0.5, 32, true);
+      const box = wasm.Manifold.cube([BOX_SIZE, BOX_SIZE, BOX_SIZE], true);
+      const cylinder = wasm.Manifold.cylinder(3, CYLINDER_RADIUS, CYLINDER_RADIUS, CYLINDER_SEGMENTS, true);
       const result = box.subtract(cylinder);
       
       const mesh = result.getMesh();
@@ -69,5 +75,19 @@ describe("manifold-3d spike", () => {
     // All hashes should be identical
     expect(hashes[0]).toBe(hashes[1]);
     expect(hashes[1]).toBe(hashes[2]);
+  });
+
+  it("computes correct analytic tessellated volume", () => {
+    // For a 32-segment cylinder inscribed in a circle of radius 0.5m:
+    // Polygon area = (n/2) * r² * sin(2π/n) = 16 * 0.25 * sin(π/16)
+    const expectedPolygonArea = 16 * 0.25 * Math.sin(Math.PI / 16);
+    const expectedCylinderVolume = expectedPolygonArea * CYLINDER_HEIGHT_IN_BOX;
+    const expectedResultVolume = BOX_SIZE ** 3 - expectedCylinderVolume;
+    
+    const computed = computeAnalyticVolume(BOX_SIZE, CYLINDER_RADIUS, CYLINDER_HEIGHT_IN_BOX, CYLINDER_SEGMENTS);
+    
+    expect(computed).toBeCloseTo(expectedResultVolume, 12);
+    // Should be approximately 6.4393 m³
+    expect(computed).toBeCloseTo(6.4392774238709736, 10);
   });
 });

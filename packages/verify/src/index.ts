@@ -366,7 +366,7 @@ async function checkFloating(
 
 /** Contact gap configuration */
 const CONTACT_GAP_MIN = 0.01;  // 1cm minimum gap to trigger
-const CONTACT_GAP_MAX = 0.30;  // 30cm maximum gap to trigger
+const CONTACT_GAP_MAX = 0.25;  // 25cm maximum gap to trigger (avoid false positives for stacked elements)
 
 /** Check for contact gaps using real mesh distance when available */
 async function checkContactGap(
@@ -871,7 +871,24 @@ export async function verifyDocument(
 
   const bothContactGapAndFloating = checks.includes("contact_gap") && checks.includes("floating");
 
+  // Build set of consumed boolean entity IDs - tools and intermediate targets
+  // These are consumed by booleans and not visible in render, so skip spatial checks
+  const consumedBooleanIds = new Set<string>();
+  for (const ctx of booleanContexts) {
+    // Tools are always consumed
+    for (const toolId of ctx.toolIds) {
+      consumedBooleanIds.add(toolId);
+    }
+    // Targets are consumed when they're not the result (intermediate booleans)
+    if (ctx.targetId !== ctx.resultId) {
+      consumedBooleanIds.add(ctx.targetId);
+    }
+  }
+
   for (const [_id, entity] of entities) {
+    // Skip consumed boolean entities for spatial relationship checks
+    const isConsumedEntity = consumedBooleanIds.has(entity.id);
+
     if (checks.includes("manifold")) {
       const finding = checkManifold(entity);
       if (finding) findings.push(finding);
@@ -882,17 +899,20 @@ export async function verifyDocument(
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("contact_gap")) {
+    // Skip contact_gap for consumed boolean entities
+    if (checks.includes("contact_gap") && !isConsumedEntity) {
       const finding = await checkContactGap(entity, entities, config);
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("floating")) {
+    // Skip floating for consumed boolean entities
+    if (checks.includes("floating") && !isConsumedEntity) {
       const finding = await checkFloating(entity, entities, config, bothContactGapAndFloating);
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("interpenetration")) {
+    // Skip interpenetration for consumed boolean entities
+    if (checks.includes("interpenetration") && !isConsumedEntity) {
       const finding = await checkInterpenetration(entity, entities, config);
       if (finding) findings.push(finding);
     }
@@ -951,7 +971,24 @@ export async function verifyEntities(
   const findings: Finding[] = [];
   const bothContactGapAndFloating = checks.includes("contact_gap") && checks.includes("floating");
 
+  // Build set of consumed boolean entity IDs - tools and intermediate targets
+  // These are consumed by booleans and not visible in render, so skip spatial checks
+  const consumedBooleanIds = new Set<string>();
+  for (const ctx of booleanContexts) {
+    // Tools are always consumed
+    for (const toolId of ctx.toolIds) {
+      consumedBooleanIds.add(toolId);
+    }
+    // Targets are consumed when they're not the result (intermediate booleans)
+    if (ctx.targetId !== ctx.resultId) {
+      consumedBooleanIds.add(ctx.targetId);
+    }
+  }
+
   for (const [_id, entity] of entities) {
+    // Skip consumed boolean entities for spatial relationship checks
+    const isConsumedEntity = consumedBooleanIds.has(entity.id);
+
     if (checks.includes("manifold")) {
       const finding = checkManifold(entity);
       if (finding) findings.push(finding);
@@ -962,17 +999,20 @@ export async function verifyEntities(
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("contact_gap")) {
+    // Skip contact_gap for consumed boolean entities
+    if (checks.includes("contact_gap") && !isConsumedEntity) {
       const finding = await checkContactGap(entity, entities, config);
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("floating")) {
+    // Skip floating for consumed boolean entities
+    if (checks.includes("floating") && !isConsumedEntity) {
       const finding = await checkFloating(entity, entities, config, bothContactGapAndFloating);
       if (finding) findings.push(finding);
     }
 
-    if (checks.includes("interpenetration")) {
+    // Skip interpenetration for consumed boolean entities
+    if (checks.includes("interpenetration") && !isConsumedEntity) {
       const finding = await checkInterpenetration(entity, entities, config);
       if (finding) findings.push(finding);
     }

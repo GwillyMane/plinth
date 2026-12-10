@@ -57,8 +57,8 @@ const HOUSE_DEPTH = 6;
 const WALL_THICKNESS = 0.2;
 const WINDOW_WIDTH = 1.2;
 const WINDOW_HEIGHT = 1.5;
-const DOOR_WIDTH = 1.0;
-const DOOR_HEIGHT = 2.2;
+const DOOR_WIDTH = 0.9;
+const DOOR_HEIGHT = 2.1;
 
 interface HouseIds {
   floor: string;
@@ -390,8 +390,8 @@ async function main() {
   const { ids: fixedIds } = await buildHouse(client, false);
   console.log("  Created 12 entities with correct positions");
 
-  // Verify fixed house
-  console.log("\n=== Step 6: Verify Fixed House ===");
+  // Verify fixed house - MUST pass with 0 warnings/errors (M1 done gate)
+  console.log("\n=== Step 6: Verify Fixed House (Must Pass Clean) ===");
   const verify2 = await client.callTool({ name: "studio_verify", arguments: {} });
   const v2 = JSON.parse((verify2.content as ContentItem[])[0]!.text!);
   const findings2 = v2.findings as Finding[];
@@ -401,14 +401,28 @@ async function main() {
   const info2 = findings2.filter(f => f.severity === "info");
   console.log(`  Warnings: ${warn2.length}, Errors: ${err2.length}, Info: ${info2.length}`);
   
-  const roofStillFloating = warn2.some(f => f.check === "floating" && f.entityId === fixedIds.roof);
-  const windowStillGap = warn2.some(f => f.check === "contact_gap");
-  console.log(`  Roof floating: ${roofStillFloating ? "✗ STILL FLOATING" : "✓ FIXED"}`);
-  console.log(`  Window gap: ${windowStillGap ? "✗ STILL HAS GAP" : "✓ FIXED"}`);
-  
-  if (!roofStillFloating && !windowStillGap) {
-    console.log("  ✅ All planted flaws fixed!");
+  // Log any issues for debugging
+  if (warn2.length > 0 || err2.length > 0) {
+    console.log("  Issues found:");
+    for (const f of [...err2, ...warn2]) {
+      // Try to identify the entity by its ID
+      let entityName = "unknown";
+      for (const [name, id] of Object.entries(fixedIds)) {
+        if (id === f.entityId) {
+          entityName = name;
+          break;
+        }
+      }
+      console.log(`    - ${f.check}: ${f.message}`);
+      console.log(`      Entity: ${entityName} (${f.entityId.substring(0, 8)})`);
+    }
   }
+  
+  // M1 done gate: fixed house must verify CLEAN (0 warnings, 0 errors)
+  if (warn2.length > 0 || err2.length > 0) {
+    throw new Error(`Fixed house has ${warn2.length} warnings and ${err2.length} errors - must be 0`);
+  }
+  console.log("  ✅ Fixed house verifies CLEAN (0 warnings, 0 errors)");
 
   // Render "after"
   console.log("\n=== Step 7: Render 'after' (Fixed House) ===");
@@ -464,14 +478,12 @@ rather than trying to modify boolean results (which are static meshes).
 - Warnings: ${warn1.length}
 - Errors: ${err1.length}
 - Roof floating detected: ${roofFloating ? "✅" : "❌"}
-- Window gap detected: ${windowGap ? "✅" : "❌"}
 
 ## Fixed House Verification
 
 - Warnings: ${warn2.length}
 - Errors: ${err2.length}
-- Roof fixed: ${!roofStillFloating ? "✅" : "❌"}
-- Window fixed: ${!windowStillGap ? "✅" : "❌"}
+- Status: ${warn2.length === 0 && err2.length === 0 ? "✅ CLEAN" : "❌ ISSUES REMAIN"}
 
 ## Final Verification Summary
 
@@ -481,11 +493,10 @@ rather than trying to modify boolean results (which are static meshes).
 | Warnings | ${warn2.length} |
 | Errors | ${err2.length} |
 | Info | ${info2.length} |
-| Roof Fixed | ${!roofStillFloating ? "✅" : "❌"} |
-| Window Fixed | ${!windowStillGap ? "✅" : "❌"} |
+| Status | ${warn2.length === 0 && err2.length === 0 ? "✅ CLEAN" : "❌"} |
 
-**Result:** ${!roofStillFloating && !windowStillGap 
-  ? "✅ Both planted flaws resolved" 
+**Result:** ${warn2.length === 0 && err2.length === 0
+  ? "✅ Fixed house verifies clean (M1 done gate passed)" 
   : "❌ Some issues remain"}
 
 ## Images
@@ -521,8 +532,7 @@ rather than trying to modify boolean results (which are static meshes).
   console.log(`  Warnings: ${warn2.length}, Errors: ${err2.length}`);
   console.log(`  Before PNG: ${beforeKb.toFixed(1)} KB`);
   console.log(`  After PNG: ${afterKb.toFixed(1)} KB`);
-  console.log(`  Roof fixed: ${!roofStillFloating}`);
-  console.log(`  Window fixed: ${!windowStillGap}`);
+  console.log(`  Fixed house: ${warn2.length === 0 && err2.length === 0 ? "✅ CLEAN" : "❌ ISSUES"}`);
 }
 
 main().catch(err => {

@@ -409,10 +409,21 @@ function generateHtml(
       ctx.font = 'bold 16px Arial';
       ctx.fillText(config.name, col * TILE_SIZE + 10, row * TILE_SIZE + 26);
       
-      // Add entity labels for all views
-      ctx.font = 'bold 11px Arial';
+      // Add entity labels - show more labels in perspective view
+      ctx.font = 'bold 10px Arial';
+      
+      const tileLeft = col * TILE_SIZE;
+      const tileRight = (col + 1) * TILE_SIZE;
+      const tileTop = row * TILE_SIZE;
+      const tileBottom = (row + 1) * TILE_SIZE;
+      
+      // Collect label data
+      const labelData = [];
       entityMeshes.forEach(mesh => {
-        // Get center of geometry bounding box for label position
+        const labelText = mesh.userData.label || '';
+        if (!labelText) return;
+        
+        // Get bounding box center for label position
         const labelPos = new THREE.Vector3();
         if (mesh.geometry.boundingBox) {
           mesh.geometry.boundingBox.getCenter(labelPos);
@@ -424,34 +435,36 @@ function generateHtml(
         const x = col * TILE_SIZE + (projected.x + 1) / 2 * TILE_SIZE;
         const y = row * TILE_SIZE + (-projected.y + 1) / 2 * TILE_SIZE;
         
-        // Only show labels if within the visible frustum
-        if (projected.z < 1 && projected.z > -1) {
-          const labelText = mesh.userData.label || '';
-          if (!labelText) return;
-          
-          // Check bounds to avoid labels outside tile
-          const tileLeft = col * TILE_SIZE;
-          const tileRight = (col + 1) * TILE_SIZE;
-          const tileTop = row * TILE_SIZE;
-          const tileBottom = (row + 1) * TILE_SIZE;
-          
-          if (x < tileLeft + 10 || x > tileRight - 10) return;
-          if (y < tileTop + 30 || y > tileBottom - 10) return;
-          
-          // Background for label
-          const metrics = ctx.measureText(labelText);
-          const bgWidth = Math.max(metrics.width + 8, 20);
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-          ctx.fillRect(x - bgWidth / 2, y - 8, bgWidth, 16);
-          
-          // Label text
-          ctx.fillStyle = mesh.userData.isIssue 
-            ? (mesh.userData.severity === 'error' ? '#ff6666' : '#ffaa00')
-            : '#ffffff';
-          ctx.textAlign = 'center';
-          ctx.fillText(labelText, x, y + 4);
-          ctx.textAlign = 'left';
-        }
+        // Check if within visible frustum
+        if (projected.z >= 1 || projected.z <= -1) return;
+        
+        // Check if within tile bounds (with margin)
+        if (x < tileLeft - 50 || x > tileRight + 50) return;
+        if (y < tileTop - 50 || y > tileBottom + 50) return;
+        
+        labelData.push({ mesh, labelText, x, y, z: projected.z });
+      });
+      
+      // Sort by depth (furthest first so closest labels are drawn on top)
+      labelData.sort((a, b) => b.z - a.z);
+      
+      labelData.forEach(({ mesh, labelText, x: rawX, y: rawY }) => {
+        // Clamp labels to stay inside tile
+        const bgWidth = Math.max(ctx.measureText(labelText).width + 6, 16);
+        const x = Math.max(tileLeft + bgWidth / 2 + 5, Math.min(tileRight - bgWidth / 2 - 5, rawX));
+        const y = Math.max(tileTop + 32, Math.min(tileBottom - 10, rawY));
+        
+        // Background for label
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+        ctx.fillRect(x - bgWidth / 2, y - 7, bgWidth, 14);
+        
+        // Label text
+        ctx.fillStyle = mesh.userData.isIssue 
+          ? (mesh.userData.severity === 'error' ? '#ff6666' : '#ffaa00')
+          : '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(labelText, x, y + 3);
+        ctx.textAlign = 'left';
       });
     });
     

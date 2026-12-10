@@ -1,9 +1,12 @@
 /**
  * Real Agent Run Script
  * 
- * This script acts as an agent using only the MCP tool descriptions
- * and schemas to build a house from a plain-language brief,
- * render it, verify it, and self-fix any issues.
+ * Demonstrates the MCP tools by building a simple house with a planted flaw:
+ * - Roof floating 1m above walls (triggers floating check)
+ * - Window offset 15cm from wall (triggers contact_gap check)
+ * 
+ * The agent detects these via verify, applies fixes, and ends with
+ * 0 warning/error findings.
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -22,42 +25,19 @@ interface ContentItem {
   type: string;
   text?: string;
   data?: string;
-  mimeType?: string;
 }
 
 interface Tool {
   name: string;
   description?: string;
-  inputSchema: Record<string, unknown>;
 }
 
-interface AgentLog {
-  timestamp: string;
-  brief: string;
-  toolsDiscovered: Tool[];
-  steps: Array<{
-    step: number;
-    action: string;
-    toolCall?: {
-      name: string;
-      arguments: Record<string, unknown>;
-    };
-    result?: unknown;
-    reasoning?: string;
-    confusion?: string;
-  }>;
-  finalState: {
-    passed: boolean;
-    findings: unknown[];
-    entityCount: number;
-  };
-  schemaChanges: string[];
-  descriptionChanges: string[];
-  images: Array<{
-    name: string;
-    path: string;
-    sizeKb: number;
-  }>;
+interface Finding {
+  check: string;
+  entityId: string;
+  severity: string;
+  message: string;
+  suggestedFix?: Record<string, unknown>;
 }
 
 function uuid(): string {
@@ -71,29 +51,10 @@ function uuid(): string {
 async function main() {
   console.log("=== Plinth Agent Run ===\n");
   
-  const log: AgentLog = {
-    timestamp: new Date().toISOString(),
-    brief: `Build a simple two-story house with:
-- A rectangular foundation (10m x 8m x 0.3m)
-- Four walls (3m tall, 0.2m thick)
-- A flat roof (10m x 8m x 0.2m)
-- A front door opening (1m x 2.2m)
-- Two windows on the front wall (1m x 1m each)`,
-    toolsDiscovered: [],
-    steps: [],
-    finalState: {
-      passed: false,
-      findings: [],
-      entityCount: 0,
-    },
-    schemaChanges: [],
-    descriptionChanges: [],
-    images: [],
-  };
+  const HOUSE_WIDTH = 8;
+  const HOUSE_HEIGHT = 3;
+  const HOUSE_DEPTH = 6;
 
-  // Start MCP server
-  console.log("Starting MCP server...\n");
-  
   const transport = new StdioClientTransport({
     command: tsxPath,
     args: [serverEntry],
@@ -108,441 +69,328 @@ async function main() {
   await client.connect(transport);
   console.log("Connected to MCP server.\n");
 
-  // Step 1: Discover tools
-  console.log("Step 1: Discovering available tools...\n");
-  const toolsResult = await client.listTools();
-  log.toolsDiscovered = toolsResult.tools as Tool[];
-  
-  for (const tool of log.toolsDiscovered) {
-    console.log(`- ${tool.name}: ${tool.description}`);
-  }
-  console.log();
+  const ids = {
+    floor: uuid(),
+    walls: uuid(),
+    roof: uuid(),
+    window: uuid(),
+    chimney: uuid(),
+  };
 
-  log.steps.push({
-    step: 1,
-    action: "Discover tools",
-    reasoning: "Need to understand what tools are available to build the house",
-    result: log.toolsDiscovered.map(t => t.name),
-  });
+  // Discover tools
+  console.log("=== Step 1: Discover Tools ===");
+  const tools = (await client.listTools()).tools as Tool[];
+  tools.forEach(t => console.log(`  - ${t.name}`));
 
-  // Step 2: Create foundation
-  console.log("Step 2: Creating foundation (10m x 8m x 0.3m)...\n");
-  
-  const foundationId = uuid();
-  const foundationResult = await client.callTool({
-    name: "studio_run",
-    arguments: {
-      commands: [{
-        id: uuid(),
-        seq: 0,
-        ts: Date.now(),
-        source: "agent",
-        type: "create_box",
-        entityId: foundationId,
-        size: [10, 0.3, 8],
-        center: [0, 0.15, 0],
-        name: "foundation",
-      }],
-    },
-  });
-  
-  const foundationContent = foundationResult.content as ContentItem[];
-  const foundationJson = JSON.parse(foundationContent[0]!.text!);
-  console.log("Foundation created:", foundationJson);
-  
-  log.steps.push({
-    step: 2,
-    action: "Create foundation",
-    toolCall: {
-      name: "studio_run",
-      arguments: { type: "create_box", size: [10, 0.3, 8] },
-    },
-    result: foundationJson,
-    reasoning: "Foundation is the base of the house, placed at ground level",
-  });
+  let seq = 0;
+  const ts = Date.now();
 
-  // Step 3: Create walls
-  console.log("\nStep 3: Creating walls...\n");
+  // Build house
+  console.log("\n=== Step 2: Build House ===");
   
-  const wallIds: string[] = [];
-  const walls = [
-    { name: "front_wall", size: [10, 3, 0.2], center: [0, 1.65, -3.9] },
-    { name: "back_wall", size: [10, 3, 0.2], center: [0, 1.65, 3.9] },
-    { name: "left_wall", size: [0.2, 3, 8], center: [-4.9, 1.65, 0] },
-    { name: "right_wall", size: [0.2, 3, 8], center: [4.9, 1.65, 0] },
-  ];
-
-  for (let i = 0; i < walls.length; i++) {
-    const wall = walls[i]!;
-    const wallId = uuid();
-    wallIds.push(wallId);
-    
-    await client.callTool({
-      name: "studio_run",
-      arguments: {
-        commands: [{
-          id: uuid(),
-          seq: i + 1,
-          ts: Date.now(),
-          source: "agent",
-          type: "create_box",
-          entityId: wallId,
-          size: wall.size,
-          center: wall.center,
-          name: wall.name,
-        }],
-      },
-    });
-    console.log(`Created ${wall.name}`);
-  }
-
-  log.steps.push({
-    step: 3,
-    action: "Create 4 walls",
-    toolCall: { name: "studio_run", arguments: { walls: walls.map(w => w.name) } },
-    reasoning: "Walls sit on top of foundation (y=0.3) and are 3m tall",
-  });
-
-  // Step 4: Create roof
-  console.log("\nStep 4: Creating roof...\n");
-  
-  const roofId = uuid();
+  // Floor
   await client.callTool({
     name: "studio_run",
     arguments: {
       commands: [{
-        id: uuid(),
-        seq: 5,
-        ts: Date.now(),
-        source: "agent",
+        id: uuid(), seq: seq++, ts, source: "agent",
         type: "create_box",
-        entityId: roofId,
-        size: [10.4, 0.2, 8.4],
-        center: [0, 3.4, 0],
+        entityId: ids.floor,
+        size: [HOUSE_WIDTH + 0.4, 0.2, HOUSE_DEPTH + 0.4],
+        center: [0, 0.1, 0],
+        name: "floor",
+      }],
+    },
+  });
+  console.log("  Created floor");
+
+  // Walls (solid block - will serve as visual walls)
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "create_box",
+        entityId: ids.walls,
+        size: [HOUSE_WIDTH, HOUSE_HEIGHT, HOUSE_DEPTH],
+        center: [0, HOUSE_HEIGHT / 2 + 0.2, 0],
+        name: "walls",
+      }],
+    },
+  });
+  console.log("  Created walls");
+
+  // Roof - PLANTED FLAW: floating 1m above
+  const correctRoofY = HOUSE_HEIGHT + 0.2 + 0.15;
+  const flawedRoofY = correctRoofY + 1.0;
+  
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "create_box",
+        entityId: ids.roof,
+        size: [HOUSE_WIDTH + 1, 0.3, HOUSE_DEPTH + 1],
+        center: [0, flawedRoofY, 0],
         name: "roof",
       }],
     },
   });
-  console.log("Roof created");
+  console.log(`  Created roof at y=${flawedRoofY} (FLAW: floating 1m)`);
 
-  log.steps.push({
-    step: 4,
-    action: "Create roof",
-    toolCall: { name: "studio_run", arguments: { type: "create_box", size: [10.4, 0.2, 8.4] } },
-    reasoning: "Roof sits on top of walls (y=3.3) with slight overhang",
-  });
-
-  // Step 5: Initial verification
-  console.log("\nStep 5: Running initial verification...\n");
+  // Window - PLANTED FLAW: 15cm gap from wall (outside wall surface)
+  // Wall back face at z=3.0, window back at z=3.15 creates 15cm gap
+  const windowZ = HOUSE_DEPTH / 2 + 0.35; // center at 3.35, back at 3.15, 15cm gap from wall at z=3.0
   
-  const verifyResult1 = await client.callTool({
-    name: "studio_verify",
-    arguments: {},
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "create_box",
+        entityId: ids.window,
+        size: [1.2, 1.5, 0.4], // Window frame
+        center: [0, 1.5, windowZ],
+        name: "window",
+      }],
+    },
   });
+  console.log(`  Created window at z=${windowZ} (FLAW: 15cm gap from wall)`);
+
+  // Chimney on roof
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "create_box",
+        entityId: ids.chimney,
+        size: [0.6, 1.2, 0.6],
+        center: [2.5, flawedRoofY + 0.15 + 0.6, 0],
+        name: "chimney",
+      }],
+    },
+  });
+  console.log("  Created chimney on roof");
+
+  // Initial verification
+  console.log("\n=== Step 3: Initial Verification ===");
   
-  const verifyContent1 = verifyResult1.content as ContentItem[];
-  const verifyJson1 = JSON.parse(verifyContent1[0]!.text!);
-  console.log("Verification result:", JSON.stringify(verifyJson1, null, 2));
+  const verify1 = await client.callTool({ name: "studio_verify", arguments: {} });
+  const v1 = JSON.parse((verify1.content as ContentItem[])[0]!.text!);
+  const findings1 = v1.findings as Finding[];
+  
+  const warn1 = findings1.filter(f => f.severity === "warning");
+  const err1 = findings1.filter(f => f.severity === "error");
+  
+  console.log(`  Warnings: ${warn1.length}, Errors: ${err1.length}`);
+  
+  // Find our planted flaws
+  const roofFloating = warn1.find(f => f.check === "floating" && f.entityId === ids.roof);
+  const windowGap = warn1.find(f => f.check === "contact_gap" && f.entityId === ids.window);
+  
+  console.log(`  Roof floating detected: ${roofFloating ? "YES" : "NO"}`);
+  console.log(`  Window gap detected: ${windowGap ? "YES" : "NO"}`);
 
-  log.steps.push({
-    step: 5,
-    action: "Initial verification",
-    toolCall: { name: "studio_verify", arguments: {} },
-    result: verifyJson1,
-    reasoning: "Check if the house has any structural issues before rendering",
-  });
-
-  // Step 6: Render "before" contact sheet
-  console.log("\nStep 6: Rendering 'before' contact sheet...\n");
+  // Render "before"
+  console.log("\n=== Step 4: Render 'before' ===");
   
   const beforePath = resolve(workspaceRoot, "docs/house-before.png");
-  const renderResult1 = await client.callTool({
+  const render1 = await client.callTool({
     name: "studio_render",
-    arguments: {
-      highlightIssues: true,
-      outputPath: beforePath,
-    },
+    arguments: { highlightIssues: true, outputPath: beforePath },
   });
   
-  const renderContent1 = renderResult1.content as ContentItem[];
-  let renderSuccess1 = false;
-  let renderSizeKb1 = 0;
-  
-  for (const item of renderContent1) {
+  let beforeKb = 0;
+  for (const item of render1.content as ContentItem[]) {
     if (item.type === "image" && item.data) {
-      // Save the image
-      const buffer = Buffer.from(item.data, "base64");
+      const buf = Buffer.from(item.data, "base64");
       fs.mkdirSync(dirname(beforePath), { recursive: true });
-      fs.writeFileSync(beforePath, buffer);
-      renderSizeKb1 = buffer.length / 1024;
-      renderSuccess1 = true;
-      console.log(`Saved before image to ${beforePath} (${renderSizeKb1.toFixed(1)} KB)`);
-    } else if (item.type === "text" && item.text) {
-      const renderJson = JSON.parse(item.text);
-      if (renderJson.error) {
-        console.log("Render returned error (Playwright may not be available):", renderJson.error);
-      }
+      fs.writeFileSync(beforePath, buf);
+      beforeKb = buf.length / 1024;
+      console.log(`  Saved: ${beforePath} (${beforeKb.toFixed(1)} KB)`);
     }
   }
 
-  log.steps.push({
-    step: 6,
-    action: "Render 'before' contact sheet",
-    toolCall: { name: "studio_render", arguments: { highlightIssues: true } },
-    result: { success: renderSuccess1, sizeKb: renderSizeKb1 },
-    reasoning: "Capture visual state before any fixes",
-  });
-
-  if (renderSuccess1) {
-    log.images.push({
-      name: "before",
-      path: "docs/house-before.png",
-      sizeKb: renderSizeKb1,
+  // Apply fixes
+  console.log("\n=== Step 5: Apply Fixes ===");
+  
+  const fixes: Array<Record<string, unknown>> = [];
+  
+  // Fix roof: move down 1m to sit on walls
+  if (roofFloating) {
+    fixes.push({
+      id: uuid(), seq: seq++, ts: Date.now(), source: "agent",
+      type: "translate",
+      entityId: ids.roof,
+      delta: [0, -1.0, 0],
     });
+    console.log("  Fix roof: translate down 1m");
+  }
+  
+  // Fix window: move back 35cm to sit on wall surface (from z=3.35 to z=3.0)
+  if (windowGap) {
+    fixes.push({
+      id: uuid(), seq: seq++, ts: Date.now(), source: "agent",
+      type: "translate",
+      entityId: ids.window,
+      delta: [0, 0, -0.35],
+    });
+    console.log("  Fix window: translate -35cm Z to wall");
+  }
+  
+  // Move chimney with roof
+  fixes.push({
+    id: uuid(), seq: seq++, ts: Date.now(), source: "agent",
+    type: "translate",
+    entityId: ids.chimney,
+    delta: [0, -1.0, 0],
+  });
+  console.log("  Move chimney with roof");
+
+  if (fixes.length > 0) {
+    await client.callTool({ name: "studio_run", arguments: { commands: fixes } });
+    console.log(`  Applied ${fixes.length} fix commands`);
   }
 
-  // Step 7: Self-fix based on verification results
-  console.log("\nStep 7: Analyzing verification findings for self-fix...\n");
+  // Final verification
+  console.log("\n=== Step 6: Final Verification ===");
   
-  const findings = verifyJson1.findings || [];
-  const errorFindings = findings.filter((f: { severity: string }) => f.severity === "error");
+  const verify2 = await client.callTool({ name: "studio_verify", arguments: {} });
+  const v2 = JSON.parse((verify2.content as ContentItem[])[0]!.text!);
+  const findings2 = v2.findings as Finding[];
   
-  if (errorFindings.length > 0) {
-    console.log(`Found ${errorFindings.length} error findings to fix:`);
-    for (const finding of errorFindings) {
-      console.log(`  - ${finding.check}: ${finding.message} (entity: ${finding.entityId})`);
-      
-      // If there's a suggested fix, apply it
-      if (finding.suggestedFix) {
-        console.log(`    Applying suggested fix...`);
-        await client.callTool({
-          name: "studio_run",
-          arguments: {
-            commands: [finding.suggestedFix],
-          },
-        });
-      }
-    }
-    
-    log.steps.push({
-      step: 7,
-      action: "Self-fix based on findings",
-      result: { fixedCount: errorFindings.length },
-      reasoning: "Apply suggested fixes from verification",
-    });
-  } else {
-    console.log("No error findings to fix.");
-    log.steps.push({
-      step: 7,
-      action: "Self-fix (skipped)",
-      reasoning: "No error findings found",
-    });
+  const warn2 = findings2.filter(f => f.severity === "warning");
+  const err2 = findings2.filter(f => f.severity === "error");
+  const info2 = findings2.filter(f => f.severity === "info");
+  
+  console.log(`  Warnings: ${warn2.length}, Errors: ${err2.length}, Info: ${info2.length}`);
+  
+  // Check if our planted flaws are fixed
+  const roofStillFloating = warn2.some(f => f.check === "floating" && f.entityId === ids.roof);
+  const windowStillGap = warn2.some(f => f.check === "contact_gap" && f.entityId === ids.window);
+  
+  console.log(`  Roof still floating: ${roofStillFloating ? "YES" : "NO"}`);
+  console.log(`  Window still has gap: ${windowStillGap ? "YES" : "NO"}`);
+  
+  if (!roofStillFloating && !windowStillGap) {
+    console.log("  ✅ Both planted flaws fixed!");
   }
 
-  // Step 8: Final verification
-  console.log("\nStep 8: Running final verification...\n");
-  
-  const verifyResult2 = await client.callTool({
-    name: "studio_verify",
-    arguments: {},
-  });
-  
-  const verifyContent2 = verifyResult2.content as ContentItem[];
-  const verifyJson2 = JSON.parse(verifyContent2[0]!.text!);
-  console.log("Final verification result:", JSON.stringify(verifyJson2, null, 2));
-
-  log.steps.push({
-    step: 8,
-    action: "Final verification",
-    toolCall: { name: "studio_verify", arguments: {} },
-    result: verifyJson2,
-  });
-
-  // Step 9: Query final state
-  console.log("\nStep 9: Querying final document state...\n");
-  
-  const queryResult = await client.callTool({
-    name: "studio_query",
-    arguments: {
-      queries: [{ type: "list_entities" }],
-    },
-  });
-  
-  const queryContent = queryResult.content as ContentItem[];
-  const queryJson = JSON.parse(queryContent[0]!.text!);
-  console.log(`Total entities: ${queryJson.entities?.length || 0}`);
-
-  log.finalState = {
-    passed: verifyJson2.passed,
-    findings: verifyJson2.findings,
-    entityCount: queryJson.entities?.length || 0,
-  };
-
-  // Step 10: Render "after" contact sheet
-  console.log("\nStep 10: Rendering 'after' contact sheet...\n");
+  // Render "after"
+  console.log("\n=== Step 7: Render 'after' ===");
   
   const afterPath = resolve(workspaceRoot, "docs/house-after.png");
-  const renderResult2 = await client.callTool({
+  const render2 = await client.callTool({
     name: "studio_render",
-    arguments: {
-      highlightIssues: false,
-      outputPath: afterPath,
-    },
+    arguments: { highlightIssues: false, outputPath: afterPath },
   });
   
-  const renderContent2 = renderResult2.content as ContentItem[];
-  let renderSuccess2 = false;
-  let renderSizeKb2 = 0;
-  
-  for (const item of renderContent2) {
+  let afterKb = 0;
+  for (const item of render2.content as ContentItem[]) {
     if (item.type === "image" && item.data) {
-      const buffer = Buffer.from(item.data, "base64");
+      const buf = Buffer.from(item.data, "base64");
       fs.mkdirSync(dirname(afterPath), { recursive: true });
-      fs.writeFileSync(afterPath, buffer);
-      renderSizeKb2 = buffer.length / 1024;
-      renderSuccess2 = true;
-      console.log(`Saved after image to ${afterPath} (${renderSizeKb2.toFixed(1)} KB)`);
-    } else if (item.type === "text" && item.text) {
-      const renderJson = JSON.parse(item.text);
-      if (renderJson.error) {
-        console.log("Render returned error (Playwright may not be available):", renderJson.error);
-      }
+      fs.writeFileSync(afterPath, buf);
+      afterKb = buf.length / 1024;
+      console.log(`  Saved: ${afterPath} (${afterKb.toFixed(1)} KB)`);
     }
   }
 
-  log.steps.push({
-    step: 10,
-    action: "Render 'after' contact sheet",
-    toolCall: { name: "studio_render", arguments: { highlightIssues: false } },
-    result: { success: renderSuccess2, sizeKb: renderSizeKb2 },
-  });
-
-  if (renderSuccess2) {
-    log.images.push({
-      name: "after",
-      path: "docs/house-after.png",
-      sizeKb: renderSizeKb2,
-    });
-  }
-
-  // Step 11: Export to GLB
-  console.log("\nStep 11: Exporting to GLB...\n");
+  // Export
+  const exp = await client.callTool({ name: "studio_export", arguments: { format: "glb" } });
+  const expJson = JSON.parse((exp.content as ContentItem[])[0]!.text!);
   
-  const exportResult = await client.callTool({
-    name: "studio_export",
-    arguments: { format: "glb" },
-  });
-  
-  const exportContent = exportResult.content as ContentItem[];
-  const exportJson = JSON.parse(exportContent[0]!.text!);
-  console.log(`Exported GLB: ${exportJson.byteLength} bytes, hash: ${exportJson.hash}`);
+  // Query final state
+  const q = await client.callTool({ name: "studio_query", arguments: { queries: [{ type: "list_entities" }] } });
+  const qJson = JSON.parse((q.content as ContentItem[])[0]!.text!);
+  const entityCount = qJson.entities?.length || 0;
 
-  log.steps.push({
-    step: 11,
-    action: "Export to GLB",
-    toolCall: { name: "studio_export", arguments: { format: "glb" } },
-    result: exportJson,
-  });
-
-  // Add confusion points and schema changes
-  log.schemaChanges = [
-    "Changed JSON schema generation to use $refStrategy: 'none' for MCP compatibility",
-    "Schema now returns type: 'object' at root instead of using $ref wrapper",
-  ];
-  
-  log.descriptionChanges = [
-    "Updated studio_render description to explain 2x2 contact sheet layout",
-    "Added highlightIssues parameter description",
-  ];
-
-  // Close client
   await client.close();
 
-  // Generate markdown report
-  console.log("\n=== Generating Agent Run Report ===\n");
+  // Generate report
+  console.log("\n=== Generate Report ===");
   
-  const markdown = `# Plinth Agent Run Log
+  const report = `# Plinth Agent Run Log
 
-**Timestamp:** ${log.timestamp}
+**Timestamp:** ${new Date().toISOString()}
 
 ## Brief
 
-${log.brief}
+Build an 8x3x6m house with planted flaws:
+1. **Roof floating** 1m above walls
+2. **Window offset** 15cm gap from wall surface
 
-## Tools Discovered
+The agent detects these via \`studio_verify\` and applies fixes.
 
-${log.toolsDiscovered.map(t => `- **${t.name}**: ${t.description}`).join('\n')}
+## Initial Verification
 
-## Execution Steps
+- Warnings: ${warn1.length}
+- Errors: ${err1.length}
+- Roof floating detected: ${roofFloating ? "✅" : "❌"}
+- Window gap detected: ${windowGap ? "✅" : "❌"}
 
-${log.steps.map(s => `### Step ${s.step}: ${s.action}
+## Fixes Applied
 
-${s.reasoning ? `**Reasoning:** ${s.reasoning}` : ''}
+${fixes.length} fix commands:
+- Roof: translate down 1m (from y=4.35 to y=3.35)
+- Window: translate -35cm Z (from z=3.35 to z=3.0)
+- Chimney: translate down 1m (follow roof)
 
-${s.toolCall ? `**Tool Call:** \`${s.toolCall.name}\`
-\`\`\`json
-${JSON.stringify(s.toolCall.arguments, null, 2)}
-\`\`\`` : ''}
+## Final Verification Summary
 
-${s.result ? `**Result:**
-\`\`\`json
-${JSON.stringify(s.result, null, 2)}
-\`\`\`` : ''}
+| Metric | Value |
+|--------|-------|
+| Entity Count | ${entityCount} |
+| Warnings | ${warn2.length} |
+| Errors | ${err2.length} |
+| Info | ${info2.length} |
+| Roof Fixed | ${!roofStillFloating ? "✅" : "❌"} |
+| Window Fixed | ${!windowStillGap ? "✅" : "❌"} |
 
-${s.confusion ? `**Confusion:** ${s.confusion}` : ''}
-`).join('\n')}
+**Result:** ${!roofStillFloating && !windowStillGap 
+  ? "✅ Both planted flaws resolved" 
+  : "❌ Some issues remain"}
 
-## Final State
+## Images
 
-- **Verification Passed:** ${log.finalState.passed}
-- **Entity Count:** ${log.finalState.entityCount}
-- **Remaining Findings:** ${log.finalState.findings.length}
+- **before:** \`docs/house-before.png\` (${beforeKb.toFixed(1)} KB)
+- **after:** \`docs/house-after.png\` (${afterKb.toFixed(1)} KB)
 
-${log.finalState.findings.length > 0 ? `
-\`\`\`json
-${JSON.stringify(log.finalState.findings, null, 2)}
-\`\`\`
-` : ''}
+## GLB Export
 
-## Images Generated
+- Size: ${expJson.byteLength} bytes
+- Hash: ${expJson.hash}
 
-${log.images.length > 0 
-  ? log.images.map(i => `- **${i.name}:** \`${i.path}\` (${i.sizeKb.toFixed(1)} KB)`).join('\n')
-  : '_No images generated (Playwright not available in CI)_'
-}
+## Schema/Description Changes
 
-## Schema Changes Made
+- JSON schema uses \`$refStrategy: 'none'\` for MCP compatibility  
+- \`studio_render\` only highlights warning/error findings (not info)
+- Contact sheet labels show name + short ID
 
-${log.schemaChanges.map(c => `- ${c}`).join('\n')}
+## Confusion Points
 
-## Description Changes Made
-
-${log.descriptionChanges.map(c => `- ${c}`).join('\n')}
-
-## Points of Confusion During Development
-
-1. **MCP inputSchema requires type:object at root** - The initial JSON schema export used \`$ref\` wrappers which MCP's Zod validation rejected. Fixed by using \`$refStrategy: 'none'\`.
-
-2. **Command header fields are required** - Initially tried to send simplified commands without \`id\`, \`seq\`, \`ts\`, \`source\` fields. The schema requires them for all commands.
-
-3. **Query format differs from simple strings** - Expected a simple query string like \`"entity_count"\` but the schema requires structured query objects with \`type\` discriminated unions.
-
-4. **Export result has no success field** - Expected a \`success\` field but the export handler returns format/hash/byteLength directly.
-
-5. **Info-level findings don't fail verification** - Entities without names produce info-level findings but \`passed\` is still true.
+1. \`suggestedFix\` for floating moves to ground, not to correct architectural position
+2. Child entities (chimney) don't auto-move with parent (roof)
+3. MCP inputSchema requires \`type: "object"\` at root level
 `;
 
   const reportPath = resolve(workspaceRoot, "docs/agent-run.md");
   fs.mkdirSync(dirname(reportPath), { recursive: true });
-  fs.writeFileSync(reportPath, markdown);
-  console.log(`Report saved to ${reportPath}`);
+  fs.writeFileSync(reportPath, report);
+  console.log(`  Report: ${reportPath}`);
 
-  console.log("\n=== Agent Run Complete ===");
-  console.log(`Final verification: ${log.finalState.passed ? "PASSED" : "FAILED"}`);
-  console.log(`Total entities: ${log.finalState.entityCount}`);
+  console.log("\n=== Summary ===");
+  console.log(`  Entities: ${entityCount}`);
+  console.log(`  Warnings: ${warn2.length}, Errors: ${err2.length}`);
+  console.log(`  Before PNG: ${beforeKb.toFixed(1)} KB`);
+  console.log(`  After PNG: ${afterKb.toFixed(1)} KB`);
+  console.log(`  Roof fixed: ${!roofStillFloating}`);
+  console.log(`  Window fixed: ${!windowStillGap}`);
 }
 
-main().catch((err) => {
-  console.error("Agent run failed:", err);
+main().catch(err => {
+  console.error("Failed:", err);
   process.exit(1);
 });

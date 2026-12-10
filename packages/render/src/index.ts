@@ -53,5 +53,6 @@ export {
   renderContactSheet, 
   type RenderEntity, 
   type ContactSheetOptions, 
-  type ContactSheetResult 
+  type ContactSheetResult,
+  type FindingSeverity,
 } from "./contact-sheet.js";

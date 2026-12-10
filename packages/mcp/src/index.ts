@@ -7,7 +7,7 @@
  * - studio_run: Execute commands that modify the document
  * - studio_query: Query document state
  * - studio_verify: Run verification checks
- * - studio_render: Render views (placeholder)
+ * - studio_render: Render 2x2 contact sheet with front/right/top ortho + perspective
  * - studio_export: Export to file formats
  */
 
@@ -385,17 +385,27 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
     }
     
     let issueEntityIds: string[] = [];
+    const issueSeverities = new Map<string, "error" | "warning" | "info">();
+    
     if (renderInput.highlightIssues) {
       const config: CheckConfig = {};
       const namesCtx: NamesContext = { entityNames };
       const verifyResult = verifyDocument(document, config, booleanContexts, namesCtx);
-      issueEntityIds = verifyResult.findings.map(f => f.entityId);
+      
+      // Only highlight warning and error findings, not info
+      for (const finding of verifyResult.findings) {
+        if (finding.severity === "warning" || finding.severity === "error") {
+          issueEntityIds.push(finding.entityId);
+          issueSeverities.set(finding.entityId, finding.severity);
+        }
+      }
     }
     
     const result = await renderContactSheet({
       entities: renderEntities,
       highlightIssues: renderInput.highlightIssues,
       issueEntityIds,
+      issueSeverities,
       outputPath: renderInput.outputPath,
     });
     

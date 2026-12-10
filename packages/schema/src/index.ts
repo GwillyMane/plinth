@@ -1,33 +1,589 @@
 /**
  * @plinth/schema - Zod command/result schemas, ids, canonical JSON
- * 
+ *
  * Units: meters, Y-up, right-handed coordinate system
  * Browser/worker compatible (no Node-only APIs)
+ *
+ * MCP Tools:
+ * - studio_run: Execute commands that modify the document
+ * - studio_query: Query document state
+ * - studio_verify: Run verification checks
+ * - studio_render: Render views
+ * - studio_export: Export to file formats
  */
 
 import { z } from "zod";
 
-/** Unique identifier for entities in the document */
+// =============================================================================
+// Base Types
+// =============================================================================
+
+/** Unique identifier for entities in the document (UUID v4) */
 export const EntityId = z.string().uuid();
 export type EntityId = z.infer<typeof EntityId>;
+
+/** Command sequence number for ordering */
+export const SequenceNumber = z.number().int().nonnegative();
+export type SequenceNumber = z.infer<typeof SequenceNumber>;
+
+/** Timestamp in milliseconds since epoch */
+export const Timestamp = z.number().int().nonnegative();
+export type Timestamp = z.infer<typeof Timestamp>;
 
 /** 3D vector in meters, Y-up right-handed */
 export const Vec3 = z.tuple([z.number(), z.number(), z.number()]);
 export type Vec3 = z.infer<typeof Vec3>;
 
-/** Bounding box */
+/** Quaternion for rotation [x, y, z, w] */
+export const Quaternion = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+export type Quaternion = z.infer<typeof Quaternion>;
+
+/** Euler angles in radians [x, y, z] */
+export const EulerAngles = z.tuple([z.number(), z.number(), z.number()]);
+export type EulerAngles = z.infer<typeof EulerAngles>;
+
+/** Bounding box in meters */
 export const BoundingBox = z.object({
   min: Vec3,
   max: Vec3,
 });
 export type BoundingBox = z.infer<typeof BoundingBox>;
 
-/** Canonical JSON serialization (sorted keys, no extra whitespace) */
+/** RGBA color [0-1] */
+export const Color = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+export type Color = z.infer<typeof Color>;
+
+/** Material definition */
+export const Material = z.object({
+  color: Color.optional(),
+  metallic: z.number().min(0).max(1).optional(),
+  roughness: z.number().min(0).max(1).optional(),
+  emissive: Color.optional(),
+});
+export type Material = z.infer<typeof Material>;
+
+// =============================================================================
+// Primitive Types
+// =============================================================================
+
+export const PrimitiveType = z.enum([
+  "box",
+  "sphere",
+  "cylinder",
+  "cone",
+  "torus",
+]);
+export type PrimitiveType = z.infer<typeof PrimitiveType>;
+
+// =============================================================================
+// Command Schemas (21 commands)
+// =============================================================================
+
+/** Base command header */
+const CommandHeader = z.object({
+  id: EntityId.describe("Unique command ID"),
+  seq: SequenceNumber.describe("Sequence number for ordering"),
+  ts: Timestamp.describe("Command timestamp"),
+  source: z.enum(["agent", "human"]).describe("Command source"),
+});
+
+// --- Primitive Creation Commands (5) ---
+
+export const CreateBoxCommand = CommandHeader.extend({
+  type: z.literal("create_box"),
+  entityId: EntityId.describe("ID for the new entity"),
+  size: Vec3.describe("Box dimensions [width, height, depth] in meters"),
+  center: Vec3.optional().describe("Center position, defaults to origin"),
+});
+export type CreateBoxCommand = z.infer<typeof CreateBoxCommand>;
+
+export const CreateSphereCommand = CommandHeader.extend({
+  type: z.literal("create_sphere"),
+  entityId: EntityId.describe("ID for the new entity"),
+  radius: z.number().positive().describe("Sphere radius in meters"),
+  segments: z.number().int().min(4).max(128).optional().describe("Number of segments"),
+  center: Vec3.optional().describe("Center position, defaults to origin"),
+});
+export type CreateSphereCommand = z.infer<typeof CreateSphereCommand>;
+
+export const CreateCylinderCommand = CommandHeader.extend({
+  type: z.literal("create_cylinder"),
+  entityId: EntityId.describe("ID for the new entity"),
+  radius: z.number().positive().describe("Cylinder radius in meters"),
+  height: z.number().positive().describe("Cylinder height in meters"),
+  segments: z.number().int().min(3).max(128).optional().describe("Number of segments"),
+  center: Vec3.optional().describe("Center position, defaults to origin"),
+});
+export type CreateCylinderCommand = z.infer<typeof CreateCylinderCommand>;
+
+export const CreateConeCommand = CommandHeader.extend({
+  type: z.literal("create_cone"),
+  entityId: EntityId.describe("ID for the new entity"),
+  radiusBottom: z.number().nonnegative().describe("Bottom radius in meters"),
+  radiusTop: z.number().nonnegative().describe("Top radius in meters"),
+  height: z.number().positive().describe("Cone height in meters"),
+  segments: z.number().int().min(3).max(128).optional().describe("Number of segments"),
+  center: Vec3.optional().describe("Center position, defaults to origin"),
+});
+export type CreateConeCommand = z.infer<typeof CreateConeCommand>;
+
+export const CreateTorusCommand = CommandHeader.extend({
+  type: z.literal("create_torus"),
+  entityId: EntityId.describe("ID for the new entity"),
+  majorRadius: z.number().positive().describe("Major radius (tube center) in meters"),
+  minorRadius: z.number().positive().describe("Minor radius (tube radius) in meters"),
+  majorSegments: z.number().int().min(3).max(128).optional(),
+  minorSegments: z.number().int().min(3).max(128).optional(),
+  center: Vec3.optional().describe("Center position, defaults to origin"),
+});
+export type CreateTorusCommand = z.infer<typeof CreateTorusCommand>;
+
+// --- Transform Commands (3) ---
+
+export const TranslateCommand = CommandHeader.extend({
+  type: z.literal("translate"),
+  entityId: EntityId.describe("Entity to transform"),
+  delta: Vec3.describe("Translation vector in meters"),
+});
+export type TranslateCommand = z.infer<typeof TranslateCommand>;
+
+export const RotateCommand = CommandHeader.extend({
+  type: z.literal("rotate"),
+  entityId: EntityId.describe("Entity to transform"),
+  rotation: Quaternion.describe("Rotation quaternion [x, y, z, w]"),
+  pivot: Vec3.optional().describe("Pivot point, defaults to entity center"),
+});
+export type RotateCommand = z.infer<typeof RotateCommand>;
+
+export const ScaleCommand = CommandHeader.extend({
+  type: z.literal("scale"),
+  entityId: EntityId.describe("Entity to transform"),
+  factor: Vec3.describe("Scale factors [x, y, z]"),
+  pivot: Vec3.optional().describe("Pivot point, defaults to entity center"),
+});
+export type ScaleCommand = z.infer<typeof ScaleCommand>;
+
+// --- Boolean/CSG Commands (3) ---
+
+export const BooleanUnionCommand = CommandHeader.extend({
+  type: z.literal("boolean_union"),
+  entityId: EntityId.describe("ID for the result entity"),
+  operands: z.array(EntityId).min(2).describe("Entity IDs to union"),
+  deleteOperands: z.boolean().optional().describe("Delete operand entities after operation"),
+});
+export type BooleanUnionCommand = z.infer<typeof BooleanUnionCommand>;
+
+export const BooleanSubtractCommand = CommandHeader.extend({
+  type: z.literal("boolean_subtract"),
+  entityId: EntityId.describe("ID for the result entity"),
+  target: EntityId.describe("Entity to subtract from"),
+  tools: z.array(EntityId).min(1).describe("Entities to subtract"),
+  deleteOperands: z.boolean().optional().describe("Delete operand entities after operation"),
+});
+export type BooleanSubtractCommand = z.infer<typeof BooleanSubtractCommand>;
+
+export const BooleanIntersectCommand = CommandHeader.extend({
+  type: z.literal("boolean_intersect"),
+  entityId: EntityId.describe("ID for the result entity"),
+  operands: z.array(EntityId).min(2).describe("Entity IDs to intersect"),
+  deleteOperands: z.boolean().optional().describe("Delete operand entities after operation"),
+});
+export type BooleanIntersectCommand = z.infer<typeof BooleanIntersectCommand>;
+
+// --- Organization Commands (4) ---
+
+export const DeleteCommand = CommandHeader.extend({
+  type: z.literal("delete"),
+  entityIds: z.array(EntityId).min(1).describe("Entities to delete"),
+});
+export type DeleteCommand = z.infer<typeof DeleteCommand>;
+
+export const CloneCommand = CommandHeader.extend({
+  type: z.literal("clone"),
+  sourceId: EntityId.describe("Entity to clone"),
+  entityId: EntityId.describe("ID for the cloned entity"),
+  offset: Vec3.optional().describe("Offset for the clone"),
+});
+export type CloneCommand = z.infer<typeof CloneCommand>;
+
+export const GroupCommand = CommandHeader.extend({
+  type: z.literal("group"),
+  entityId: EntityId.describe("ID for the new group"),
+  children: z.array(EntityId).min(1).describe("Entities to group"),
+  name: z.string().optional().describe("Group name"),
+});
+export type GroupCommand = z.infer<typeof GroupCommand>;
+
+export const UngroupCommand = CommandHeader.extend({
+  type: z.literal("ungroup"),
+  groupId: EntityId.describe("Group to ungroup"),
+});
+export type UngroupCommand = z.infer<typeof UngroupCommand>;
+
+// --- Modeling Commands (4) ---
+
+export const ExtrudeCommand = CommandHeader.extend({
+  type: z.literal("extrude"),
+  entityId: EntityId.describe("ID for the result entity"),
+  sourceId: EntityId.describe("Source face or profile entity"),
+  direction: Vec3.describe("Extrusion direction and distance in meters"),
+  cap: z.boolean().optional().describe("Cap the ends"),
+});
+export type ExtrudeCommand = z.infer<typeof ExtrudeCommand>;
+
+export const RevolveCommand = CommandHeader.extend({
+  type: z.literal("revolve"),
+  entityId: EntityId.describe("ID for the result entity"),
+  sourceId: EntityId.describe("Source profile entity"),
+  axis: Vec3.describe("Revolution axis"),
+  axisOrigin: Vec3.describe("Point on the axis"),
+  angle: z.number().describe("Revolution angle in radians"),
+  segments: z.number().int().min(3).max(360).optional(),
+});
+export type RevolveCommand = z.infer<typeof RevolveCommand>;
+
+export const FilletCommand = CommandHeader.extend({
+  type: z.literal("fillet"),
+  entityId: EntityId.describe("Entity to fillet"),
+  edgeIndices: z.array(z.number().int().nonnegative()).optional().describe("Edge indices, all if omitted"),
+  radius: z.number().positive().describe("Fillet radius in meters"),
+});
+export type FilletCommand = z.infer<typeof FilletCommand>;
+
+export const ChamferCommand = CommandHeader.extend({
+  type: z.literal("chamfer"),
+  entityId: EntityId.describe("Entity to chamfer"),
+  edgeIndices: z.array(z.number().int().nonnegative()).optional().describe("Edge indices, all if omitted"),
+  distance: z.number().positive().describe("Chamfer distance in meters"),
+});
+export type ChamferCommand = z.infer<typeof ChamferCommand>;
+
+// --- Material Command (1) ---
+
+export const SetMaterialCommand = CommandHeader.extend({
+  type: z.literal("set_material"),
+  entityId: EntityId.describe("Entity to apply material to"),
+  material: Material.describe("Material properties"),
+});
+export type SetMaterialCommand = z.infer<typeof SetMaterialCommand>;
+
+// --- Document Command (1) ---
+
+export const CheckpointCommand = CommandHeader.extend({
+  type: z.literal("checkpoint"),
+  name: z.string().describe("Checkpoint name"),
+  description: z.string().optional().describe("Optional description"),
+});
+export type CheckpointCommand = z.infer<typeof CheckpointCommand>;
+
+// =============================================================================
+// Command Union
+// =============================================================================
+
+export const Command = z.discriminatedUnion("type", [
+  CreateBoxCommand,
+  CreateSphereCommand,
+  CreateCylinderCommand,
+  CreateConeCommand,
+  CreateTorusCommand,
+  TranslateCommand,
+  RotateCommand,
+  ScaleCommand,
+  BooleanUnionCommand,
+  BooleanSubtractCommand,
+  BooleanIntersectCommand,
+  DeleteCommand,
+  CloneCommand,
+  GroupCommand,
+  UngroupCommand,
+  ExtrudeCommand,
+  RevolveCommand,
+  FilletCommand,
+  ChamferCommand,
+  SetMaterialCommand,
+  CheckpointCommand,
+]);
+export type Command = z.infer<typeof Command>;
+
+/** All command type literals */
+export const CommandType = z.enum([
+  "create_box",
+  "create_sphere",
+  "create_cylinder",
+  "create_cone",
+  "create_torus",
+  "translate",
+  "rotate",
+  "scale",
+  "boolean_union",
+  "boolean_subtract",
+  "boolean_intersect",
+  "delete",
+  "clone",
+  "group",
+  "ungroup",
+  "extrude",
+  "revolve",
+  "fillet",
+  "chamfer",
+  "set_material",
+  "checkpoint",
+]);
+export type CommandType = z.infer<typeof CommandType>;
+
+// =============================================================================
+// Query Schemas (for studio_query)
+// =============================================================================
+
+export const GetEntityQuery = z.object({
+  type: z.literal("get_entity"),
+  entityId: EntityId,
+});
+export type GetEntityQuery = z.infer<typeof GetEntityQuery>;
+
+export const ListEntitiesQuery = z.object({
+  type: z.literal("list_entities"),
+  filter: z
+    .object({
+      types: z.array(PrimitiveType).optional(),
+      inGroup: EntityId.optional(),
+    })
+    .optional(),
+});
+export type ListEntitiesQuery = z.infer<typeof ListEntitiesQuery>;
+
+export const GetBoundsQuery = z.object({
+  type: z.literal("get_bounds"),
+  entityIds: z.array(EntityId).optional().describe("Specific entities, or all if omitted"),
+});
+export type GetBoundsQuery = z.infer<typeof GetBoundsQuery>;
+
+export const GetVolumeQuery = z.object({
+  type: z.literal("get_volume"),
+  entityId: EntityId,
+});
+export type GetVolumeQuery = z.infer<typeof GetVolumeQuery>;
+
+export const GetSurfaceAreaQuery = z.object({
+  type: z.literal("get_surface_area"),
+  entityId: EntityId,
+});
+export type GetSurfaceAreaQuery = z.infer<typeof GetSurfaceAreaQuery>;
+
+export const Query = z.discriminatedUnion("type", [
+  GetEntityQuery,
+  ListEntitiesQuery,
+  GetBoundsQuery,
+  GetVolumeQuery,
+  GetSurfaceAreaQuery,
+]);
+export type Query = z.infer<typeof Query>;
+
+// =============================================================================
+// Verify Schemas (for studio_verify)
+// =============================================================================
+
+export const IsManifoldCheck = z.object({
+  type: z.literal("is_manifold"),
+  entityId: EntityId,
+});
+export type IsManifoldCheck = z.infer<typeof IsManifoldCheck>;
+
+export const IsWatertightCheck = z.object({
+  type: z.literal("is_watertight"),
+  entityId: EntityId,
+});
+export type IsWatertightCheck = z.infer<typeof IsWatertightCheck>;
+
+export const CheckSelfIntersectionsCheck = z.object({
+  type: z.literal("check_self_intersections"),
+  entityId: EntityId,
+});
+export type CheckSelfIntersectionsCheck = z.infer<typeof CheckSelfIntersectionsCheck>;
+
+export const VerifyCheck = z.discriminatedUnion("type", [
+  IsManifoldCheck,
+  IsWatertightCheck,
+  CheckSelfIntersectionsCheck,
+]);
+export type VerifyCheck = z.infer<typeof VerifyCheck>;
+
+// =============================================================================
+// Render Schemas (for studio_render)
+// =============================================================================
+
+export const CameraView = z.object({
+  position: Vec3.describe("Camera position in meters"),
+  target: Vec3.describe("Look-at target in meters"),
+  up: Vec3.optional().describe("Up vector, defaults to [0, 1, 0]"),
+  fov: z.number().min(1).max(179).optional().describe("Field of view in degrees"),
+});
+export type CameraView = z.infer<typeof CameraView>;
+
+export const RenderOptions = z.object({
+  width: z.number().int().min(1).max(8192).describe("Image width in pixels"),
+  height: z.number().int().min(1).max(8192).describe("Image height in pixels"),
+  camera: CameraView.optional().describe("Camera settings, auto if omitted"),
+  background: Color.optional().describe("Background color"),
+  wireframe: z.boolean().optional().describe("Render wireframe overlay"),
+  entityIds: z.array(EntityId).optional().describe("Specific entities to render"),
+});
+export type RenderOptions = z.infer<typeof RenderOptions>;
+
+// =============================================================================
+// Export Schemas (for studio_export)
+// =============================================================================
+
+export const ExportFormat = z.enum(["gltf", "glb", "stl", "obj", "ply", "step"]);
+export type ExportFormat = z.infer<typeof ExportFormat>;
+
+export const ExportOptions = z.object({
+  format: ExportFormat,
+  entityIds: z.array(EntityId).optional().describe("Specific entities, or all if omitted"),
+  binary: z.boolean().optional().describe("Binary format where applicable"),
+  includeNormals: z.boolean().optional(),
+  includeUVs: z.boolean().optional(),
+  includeMaterials: z.boolean().optional(),
+});
+export type ExportOptions = z.infer<typeof ExportOptions>;
+
+// =============================================================================
+// MCP Tool Input/Output Schemas
+// =============================================================================
+
+export const StudioRunInput = z.object({
+  commands: z.array(Command).min(1).describe("Commands to execute"),
+});
+export type StudioRunInput = z.infer<typeof StudioRunInput>;
+
+export const StudioRunOutput = z.object({
+  success: z.boolean(),
+  executed: z.number().int().nonnegative().describe("Number of commands executed"),
+  logHash: z.string().describe("Hash of the command log after execution"),
+  geoHash: z.string().describe("Hash of the geometry state after execution"),
+  errors: z.array(z.object({
+    commandId: EntityId,
+    message: z.string(),
+  })).optional(),
+});
+export type StudioRunOutput = z.infer<typeof StudioRunOutput>;
+
+export const StudioQueryInput = z.object({
+  queries: z.array(Query).min(1).describe("Queries to execute"),
+});
+export type StudioQueryInput = z.infer<typeof StudioQueryInput>;
+
+export const StudioVerifyInput = z.object({
+  checks: z.array(VerifyCheck).min(1).describe("Verification checks to run"),
+});
+export type StudioVerifyInput = z.infer<typeof StudioVerifyInput>;
+
+export const StudioRenderInput = RenderOptions;
+export type StudioRenderInput = z.infer<typeof StudioRenderInput>;
+
+export const StudioExportInput = ExportOptions;
+export type StudioExportInput = z.infer<typeof StudioExportInput>;
+
+// =============================================================================
+// Document State Types
+// =============================================================================
+
+export const EntityState = z.object({
+  id: EntityId,
+  type: PrimitiveType.or(z.literal("group")).or(z.literal("mesh")),
+  transform: z.object({
+    position: Vec3,
+    rotation: Quaternion,
+    scale: Vec3,
+  }),
+  material: Material.optional(),
+  bounds: BoundingBox.optional(),
+  parentId: EntityId.optional().describe("Parent group ID"),
+});
+export type EntityState = z.infer<typeof EntityState>;
+
+export const DocumentState = z.object({
+  version: z.number().int().nonnegative(),
+  seq: SequenceNumber.describe("Next sequence number"),
+  entities: z.record(EntityId, EntityState),
+  logHash: z.string().describe("Hash of command log"),
+  geoHash: z.string().describe("Hash of geometry state"),
+});
+export type DocumentState = z.infer<typeof DocumentState>;
+
+// =============================================================================
+// Utilities
+// =============================================================================
+
+/**
+ * Canonical JSON serialization with sorted keys and no extra whitespace.
+ * Used for deterministic hashing of commands and state.
+ */
 export function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, Object.keys(value as object).sort());
+  return JSON.stringify(value, (_, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.keys(v)
+        .sort()
+        .reduce(
+          (sorted, key) => {
+            sorted[key] = (v as Record<string, unknown>)[key];
+            return sorted;
+          },
+          {} as Record<string, unknown>
+        );
+    }
+    return v;
+  });
 }
 
-/** Create a new entity ID */
+/** Create a new entity ID (UUID v4) */
 export function newEntityId(): EntityId {
   return crypto.randomUUID();
+}
+
+/** Create a command ID with timestamp and sequence */
+export function newCommandId(): EntityId {
+  return crypto.randomUUID();
+}
+
+/** Identity quaternion [0, 0, 0, 1] */
+export const IDENTITY_QUATERNION: Quaternion = [0, 0, 0, 1];
+
+/** Origin position [0, 0, 0] */
+export const ORIGIN: Vec3 = [0, 0, 0];
+
+/** Unit scale [1, 1, 1] */
+export const UNIT_SCALE: Vec3 = [1, 1, 1];
+
+/** Up vector (Y-up) [0, 1, 0] */
+export const UP: Vec3 = [0, 1, 0];
+
+// =============================================================================
+// JSON Schema Export (for MCP)
+// =============================================================================
+
+import { zodToJsonSchema } from "zod-to-json-schema";
+
+export function getJsonSchemas() {
+  return {
+    studio_run: {
+      input: zodToJsonSchema(StudioRunInput, "StudioRunInput"),
+      output: zodToJsonSchema(StudioRunOutput, "StudioRunOutput"),
+    },
+    studio_query: {
+      input: zodToJsonSchema(StudioQueryInput, "StudioQueryInput"),
+    },
+    studio_verify: {
+      input: zodToJsonSchema(StudioVerifyInput, "StudioVerifyInput"),
+    },
+    studio_render: {
+      input: zodToJsonSchema(StudioRenderInput, "StudioRenderInput"),
+    },
+    studio_export: {
+      input: zodToJsonSchema(StudioExportInput, "StudioExportInput"),
+    },
+    command: zodToJsonSchema(Command, "Command"),
+    query: zodToJsonSchema(Query, "Query"),
+    verifyCheck: zodToJsonSchema(VerifyCheck, "VerifyCheck"),
+  };
 }

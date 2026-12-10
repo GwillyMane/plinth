@@ -16,9 +16,14 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "spike:replay": "tsx src/spike-replay.ts"
+  },
+  "dependencies": {
+    "@plinth/schema": "workspace:*"
   },
   "devDependencies": {
+    "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   }

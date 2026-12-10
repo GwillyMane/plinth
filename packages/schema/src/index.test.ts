@@ -88,9 +88,9 @@ describe("@plinth/schema", () => {
       source: "agent" as const,
     };
 
-    it("validates all 28 command types", () => {
+    it("validates all 36 command types", () => {
       const commandTypes = CommandType.options;
-      expect(commandTypes).toHaveLength(28);
+      expect(commandTypes).toHaveLength(36);
     });
 
     it("validates CreateBoxCommand", () => {

@@ -20,6 +20,8 @@ import {
   type BoundingBox,
   type Constraint,
   type BoxFace,
+  type ProfileDef,
+  type Modifier,
   canonicalJson,
   IDENTITY_QUATERNION,
   ORIGIN,
@@ -46,7 +48,7 @@ export interface EntityConstraint {
 /** Entity in the document */
 export interface Entity {
   id: EntityId;
-  type: "box" | "sphere" | "cylinder" | "cone" | "torus" | "group" | "mesh";
+  type: "box" | "sphere" | "cylinder" | "cone" | "torus" | "group" | "mesh" | "profile";
   transform: Transform;
   material?: Material;
   bounds?: BoundingBox;
@@ -59,6 +61,21 @@ export interface Entity {
   };
   name?: string;
   constraints?: EntityConstraint[];
+  profileDef?: ProfileDef;
+  profilePlane?: "xy" | "xz" | "yz";
+  sourceProfileId?: EntityId;
+  extrudeParams?: {
+    height: number;
+    taper?: number;
+    twist?: number;
+  };
+  revolveParams?: {
+    angle: number;
+    segments?: number;
+    axis?: Vec3;
+    axisOrigin?: Vec3;
+  };
+  modifiers?: Modifier[];
 }
 
 /** Checkpoint for undo/redo navigation */
@@ -859,7 +876,291 @@ export class Document {
         }
         break;
       }
+
+      case "create_profile": {
+        this.entities.set(command.entityId, {
+          id: command.entityId,
+          type: "profile",
+          transform: {
+            position: [...ORIGIN],
+            rotation: [...IDENTITY_QUATERNION],
+            scale: [...UNIT_SCALE],
+          },
+          profileDef: command.profile,
+          profilePlane: command.plane ?? "xy",
+          bounds: this.computeProfileBounds(command.profile),
+        });
+        break;
+      }
+
+      case "edit_profile": {
+        const entity = this.entities.get(command.entityId);
+        if (entity?.type === "profile") {
+          entity.profileDef = command.profile;
+          entity.bounds = this.computeProfileBounds(command.profile);
+          this.rebuildDependents(command.entityId);
+        }
+        break;
+      }
+
+      case "extrude_profile": {
+        const profile = this.entities.get(command.profileId);
+        if (profile?.profileDef) {
+          const bounds = this.computeExtrudeBounds(profile, command.height, command.taper);
+          this.entities.set(command.entityId, {
+            id: command.entityId,
+            type: "mesh",
+            transform: {
+              position: [...ORIGIN],
+              rotation: [...IDENTITY_QUATERNION],
+              scale: [...UNIT_SCALE],
+            },
+            sourceProfileId: command.profileId,
+            extrudeParams: {
+              height: command.height,
+              taper: command.taper,
+              twist: command.twist,
+            },
+            bounds,
+          });
+        }
+        break;
+      }
+
+      case "revolve_profile": {
+        const profile = this.entities.get(command.profileId);
+        if (profile?.profileDef) {
+          const bounds = this.computeRevolveBounds(profile, command.angle);
+          this.entities.set(command.entityId, {
+            id: command.entityId,
+            type: "mesh",
+            transform: {
+              position: [...ORIGIN],
+              rotation: [...IDENTITY_QUATERNION],
+              scale: [...UNIT_SCALE],
+            },
+            sourceProfileId: command.profileId,
+            revolveParams: {
+              angle: command.angle,
+              segments: command.segments,
+              axis: command.axis,
+              axisOrigin: command.axisOrigin,
+            },
+            bounds,
+          });
+        }
+        break;
+      }
+
+      case "add_modifier": {
+        const entity = this.entities.get(command.entityId);
+        if (entity) {
+          if (!entity.modifiers) {
+            entity.modifiers = [];
+          }
+          const idx = command.index ?? entity.modifiers.length;
+          entity.modifiers.splice(idx, 0, command.modifier);
+          this.rebuildWithModifiers(entity);
+        }
+        break;
+      }
+
+      case "remove_modifier": {
+        const entity = this.entities.get(command.entityId);
+        if (entity?.modifiers && command.index < entity.modifiers.length) {
+          entity.modifiers.splice(command.index, 1);
+          this.rebuildWithModifiers(entity);
+        }
+        break;
+      }
+
+      case "reorder_modifier": {
+        const entity = this.entities.get(command.entityId);
+        if (entity?.modifiers) {
+          const [mod] = entity.modifiers.splice(command.fromIndex, 1);
+          if (mod) {
+            entity.modifiers.splice(command.toIndex, 0, mod);
+            this.rebuildWithModifiers(entity);
+          }
+        }
+        break;
+      }
+
+      case "set_modifier_params": {
+        const entity = this.entities.get(command.entityId);
+        if (entity?.modifiers && command.index < entity.modifiers.length) {
+          entity.modifiers[command.index] = command.modifier;
+          this.rebuildWithModifiers(entity);
+        }
+        break;
+      }
     }
+  }
+
+  /**
+   * Compute bounds for a 2D profile.
+   */
+  private computeProfileBounds(profile: ProfileDef): BoundingBox {
+    let minX = profile.start[0], maxX = profile.start[0];
+    let minY = profile.start[1], maxY = profile.start[1];
+
+    for (const seg of profile.segments) {
+      if (seg.type === "line") {
+        minX = Math.min(minX, seg.to[0]);
+        maxX = Math.max(maxX, seg.to[0]);
+        minY = Math.min(minY, seg.to[1]);
+        maxY = Math.max(maxY, seg.to[1]);
+      } else if (seg.type === "arc") {
+        minX = Math.min(minX, seg.to[0], seg.center[0] - Math.abs(seg.to[0] - seg.center[0]));
+        maxX = Math.max(maxX, seg.to[0], seg.center[0] + Math.abs(seg.to[0] - seg.center[0]));
+        minY = Math.min(minY, seg.to[1], seg.center[1] - Math.abs(seg.to[1] - seg.center[1]));
+        maxY = Math.max(maxY, seg.to[1], seg.center[1] + Math.abs(seg.to[1] - seg.center[1]));
+      }
+    }
+
+    return {
+      min: [minX, 0, minY],
+      max: [maxX, 0.001, maxY],
+    };
+  }
+
+  /**
+   * Compute bounds for an extruded profile.
+   */
+  private computeExtrudeBounds(profile: Entity, height: number, taper?: number): BoundingBox {
+    if (!profile.bounds) {
+      return { min: [0, 0, 0], max: [1, height, 1] };
+    }
+
+    const scale = taper ?? 1;
+    const halfW = Math.max(
+      Math.abs(profile.bounds.max[0]),
+      Math.abs(profile.bounds.min[0]),
+      Math.abs(profile.bounds.max[0] * scale),
+      Math.abs(profile.bounds.min[0] * scale)
+    );
+    const halfD = Math.max(
+      Math.abs(profile.bounds.max[2]),
+      Math.abs(profile.bounds.min[2]),
+      Math.abs(profile.bounds.max[2] * scale),
+      Math.abs(profile.bounds.min[2] * scale)
+    );
+
+    return {
+      min: [-halfW, 0, -halfD],
+      max: [halfW, height, halfD],
+    };
+  }
+
+  /**
+   * Compute bounds for a revolved profile.
+   */
+  private computeRevolveBounds(profile: Entity, _angle: number): BoundingBox {
+    if (!profile.bounds) {
+      return { min: [-1, 0, -1], max: [1, 1, 1] };
+    }
+
+    const maxR = Math.max(
+      Math.abs(profile.bounds.max[0]),
+      Math.abs(profile.bounds.min[0])
+    );
+    const maxH = Math.max(
+      Math.abs(profile.bounds.max[2]),
+      Math.abs(profile.bounds.min[2])
+    );
+
+    return {
+      min: [-maxR, 0, -maxR],
+      max: [maxR, maxH, maxR],
+    };
+  }
+
+  /**
+   * Rebuild entities that depend on a source profile.
+   */
+  private rebuildDependents(profileId: EntityId): void {
+    for (const [_id, entity] of this.entities) {
+      if (entity.sourceProfileId === profileId) {
+        if (entity.extrudeParams) {
+          const profile = this.entities.get(profileId);
+          if (profile) {
+            entity.bounds = this.computeExtrudeBounds(
+              profile,
+              entity.extrudeParams.height,
+              entity.extrudeParams.taper
+            );
+          }
+        } else if (entity.revolveParams) {
+          const profile = this.entities.get(profileId);
+          if (profile) {
+            entity.bounds = this.computeRevolveBounds(profile, entity.revolveParams.angle);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Rebuild an entity with its modifier stack applied.
+   */
+  private rebuildWithModifiers(entity: Entity): void {
+    if (!entity.bounds || !entity.modifiers) return;
+
+    let baseBounds = { ...entity.bounds };
+
+    for (const mod of entity.modifiers) {
+      switch (mod.type) {
+        case "array": {
+          const offset = mod.offset;
+          const count = mod.count;
+          baseBounds = {
+            min: [
+              Math.min(baseBounds.min[0], baseBounds.min[0] + offset[0] * (count - 1)),
+              Math.min(baseBounds.min[1], baseBounds.min[1] + offset[1] * (count - 1)),
+              Math.min(baseBounds.min[2], baseBounds.min[2] + offset[2] * (count - 1)),
+            ],
+            max: [
+              Math.max(baseBounds.max[0], baseBounds.max[0] + offset[0] * (count - 1)),
+              Math.max(baseBounds.max[1], baseBounds.max[1] + offset[1] * (count - 1)),
+              Math.max(baseBounds.max[2], baseBounds.max[2] + offset[2] * (count - 1)),
+            ],
+          };
+          break;
+        }
+
+        case "mirror": {
+          const plane = mod.plane;
+          if (plane === "yz") {
+            baseBounds = {
+              min: [Math.min(baseBounds.min[0], -baseBounds.max[0]), baseBounds.min[1], baseBounds.min[2]],
+              max: [Math.max(baseBounds.max[0], -baseBounds.min[0]), baseBounds.max[1], baseBounds.max[2]],
+            };
+          } else if (plane === "xz") {
+            baseBounds = {
+              min: [baseBounds.min[0], Math.min(baseBounds.min[1], -baseBounds.max[1]), baseBounds.min[2]],
+              max: [baseBounds.max[0], Math.max(baseBounds.max[1], -baseBounds.min[1]), baseBounds.max[2]],
+            };
+          } else {
+            baseBounds = {
+              min: [baseBounds.min[0], baseBounds.min[1], Math.min(baseBounds.min[2], -baseBounds.max[2])],
+              max: [baseBounds.max[0], baseBounds.max[1], Math.max(baseBounds.max[2], -baseBounds.min[2])],
+            };
+          }
+          break;
+        }
+
+        case "bevel": {
+          const w = mod.width;
+          baseBounds = {
+            min: [baseBounds.min[0] - w, baseBounds.min[1] - w, baseBounds.min[2] - w],
+            max: [baseBounds.max[0] + w, baseBounds.max[1] + w, baseBounds.max[2] + w],
+          };
+          break;
+        }
+      }
+    }
+
+    entity.bounds = baseBounds;
   }
 
   /**
@@ -1140,4 +1441,4 @@ export class Document {
 }
 
 // Re-export useful types from schema
-export type { Command, EntityId, Vec3, Quaternion, Material, BoundingBox, Constraint, BoxFace };
+export type { Command, EntityId, Vec3, Quaternion, Material, BoundingBox, Constraint, BoxFace, ProfileDef, Modifier };

@@ -145,7 +145,88 @@ export const Constraint = z.discriminatedUnion("type", [
 export type Constraint = z.infer<typeof Constraint>;
 
 // =============================================================================
-// Command Schemas (27 commands)
+// Profile Types (2D shapes for extrude/revolve)
+// =============================================================================
+
+/** 2D point in meters */
+export const Vec2 = z.tuple([z.number(), z.number()]);
+export type Vec2 = z.infer<typeof Vec2>;
+
+/** Line segment in a profile */
+export const ProfileLineTo = z.object({
+  type: z.literal("line"),
+  to: Vec2.describe("End point of line segment"),
+});
+export type ProfileLineTo = z.infer<typeof ProfileLineTo>;
+
+/** Arc segment in a profile */
+export const ProfileArcTo = z.object({
+  type: z.literal("arc"),
+  to: Vec2.describe("End point of arc"),
+  center: Vec2.describe("Center of arc circle"),
+  clockwise: z.boolean().optional().describe("Arc direction, default counter-clockwise"),
+});
+export type ProfileArcTo = z.infer<typeof ProfileArcTo>;
+
+/** Profile segment union */
+export const ProfileSegment = z.discriminatedUnion("type", [
+  ProfileLineTo,
+  ProfileArcTo,
+]);
+export type ProfileSegment = z.infer<typeof ProfileSegment>;
+
+/** Complete 2D profile definition */
+export const ProfileDef = z.object({
+  start: Vec2.describe("Starting point of the profile"),
+  segments: z.array(ProfileSegment).min(1).describe("Segments making up the profile"),
+  closed: z.boolean().optional().describe("Whether profile is closed, default true"),
+});
+export type ProfileDef = z.infer<typeof ProfileDef>;
+
+// =============================================================================
+// Modifier Types (array, mirror, bevel)
+// =============================================================================
+
+/** Mirror plane */
+export const MirrorPlane = z.enum(["xy", "xz", "yz"]);
+export type MirrorPlane = z.infer<typeof MirrorPlane>;
+
+/** Array modifier */
+export const ArrayModifier = z.object({
+  type: z.literal("array"),
+  count: z.number().int().min(1).describe("Number of copies (including original)"),
+  offset: Vec3.describe("Offset between copies"),
+  relative: z.boolean().optional().describe("Offset relative to object size, default false"),
+});
+export type ArrayModifier = z.infer<typeof ArrayModifier>;
+
+/** Mirror modifier */
+export const MirrorModifier = z.object({
+  type: z.literal("mirror"),
+  plane: MirrorPlane.describe("Mirror plane"),
+  merge: z.boolean().optional().describe("Merge mirrored geometry, default true"),
+  offset: z.number().optional().describe("Offset from plane in meters"),
+});
+export type MirrorModifier = z.infer<typeof MirrorModifier>;
+
+/** Bevel modifier (chamfer-style via Minkowski/inset for manifold output) */
+export const BevelModifier = z.object({
+  type: z.literal("bevel"),
+  width: z.number().positive().describe("Bevel width in meters"),
+  segments: z.number().int().min(1).max(32).optional().describe("Number of segments, default 1"),
+});
+export type BevelModifier = z.infer<typeof BevelModifier>;
+
+/** Modifier union */
+export const Modifier = z.discriminatedUnion("type", [
+  ArrayModifier,
+  MirrorModifier,
+  BevelModifier,
+]);
+export type Modifier = z.infer<typeof Modifier>;
+
+// =============================================================================
+// Command Schemas (35 commands)
 // =============================================================================
 
 /** Base command header */
@@ -400,6 +481,79 @@ export const SetNameCommand = CommandHeader.extend({
 });
 export type SetNameCommand = z.infer<typeof SetNameCommand>;
 
+// --- Profile Commands (2) ---
+
+export const CreateProfileCommand = CommandHeader.extend({
+  type: z.literal("create_profile"),
+  entityId: EntityId.describe("ID for the new profile entity"),
+  profile: ProfileDef.describe("Profile definition"),
+  plane: z.enum(["xy", "xz", "yz"]).optional().describe("Profile plane, default xy"),
+});
+export type CreateProfileCommand = z.infer<typeof CreateProfileCommand>;
+
+export const EditProfileCommand = CommandHeader.extend({
+  type: z.literal("edit_profile"),
+  entityId: EntityId.describe("Profile entity to edit"),
+  profile: ProfileDef.describe("New profile definition"),
+});
+export type EditProfileCommand = z.infer<typeof EditProfileCommand>;
+
+// --- Profile Operations (2) ---
+
+export const ExtrudeProfileCommand = CommandHeader.extend({
+  type: z.literal("extrude_profile"),
+  entityId: EntityId.describe("ID for the resulting mesh"),
+  profileId: EntityId.describe("Source profile entity"),
+  height: z.number().positive().describe("Extrusion height in meters"),
+  taper: z.number().optional().describe("Scale at top relative to base, default 1.0"),
+  twist: z.number().optional().describe("Twist angle in radians, default 0"),
+});
+export type ExtrudeProfileCommand = z.infer<typeof ExtrudeProfileCommand>;
+
+export const RevolveProfileCommand = CommandHeader.extend({
+  type: z.literal("revolve_profile"),
+  entityId: EntityId.describe("ID for the resulting mesh"),
+  profileId: EntityId.describe("Source profile entity"),
+  angle: z.number().describe("Revolution angle in radians"),
+  segments: z.number().int().min(3).max(360).optional().describe("Number of segments, default 32"),
+  axis: Vec3.optional().describe("Revolution axis, default [0, 1, 0]"),
+  axisOrigin: Vec3.optional().describe("Point on axis, default [0, 0, 0]"),
+});
+export type RevolveProfileCommand = z.infer<typeof RevolveProfileCommand>;
+
+// --- Modifier Commands (4) ---
+
+export const AddModifierCommand = CommandHeader.extend({
+  type: z.literal("add_modifier"),
+  entityId: EntityId.describe("Entity to add modifier to"),
+  modifier: Modifier.describe("Modifier to add"),
+  index: z.number().int().nonnegative().optional().describe("Position in stack, default end"),
+});
+export type AddModifierCommand = z.infer<typeof AddModifierCommand>;
+
+export const RemoveModifierCommand = CommandHeader.extend({
+  type: z.literal("remove_modifier"),
+  entityId: EntityId.describe("Entity to remove modifier from"),
+  index: z.number().int().nonnegative().describe("Index of modifier to remove"),
+});
+export type RemoveModifierCommand = z.infer<typeof RemoveModifierCommand>;
+
+export const ReorderModifierCommand = CommandHeader.extend({
+  type: z.literal("reorder_modifier"),
+  entityId: EntityId.describe("Entity to reorder modifier on"),
+  fromIndex: z.number().int().nonnegative().describe("Current index of modifier"),
+  toIndex: z.number().int().nonnegative().describe("New index for modifier"),
+});
+export type ReorderModifierCommand = z.infer<typeof ReorderModifierCommand>;
+
+export const SetModifierParamsCommand = CommandHeader.extend({
+  type: z.literal("set_modifier_params"),
+  entityId: EntityId.describe("Entity with modifier"),
+  index: z.number().int().nonnegative().describe("Index of modifier to update"),
+  modifier: Modifier.describe("New modifier params"),
+});
+export type SetModifierParamsCommand = z.infer<typeof SetModifierParamsCommand>;
+
 // =============================================================================
 // Command Union
 // =============================================================================
@@ -433,6 +587,14 @@ export const Command = z.discriminatedUnion("type", [
   SetParentCommand,
   ClearParentCommand,
   SetNameCommand,
+  CreateProfileCommand,
+  EditProfileCommand,
+  ExtrudeProfileCommand,
+  RevolveProfileCommand,
+  AddModifierCommand,
+  RemoveModifierCommand,
+  ReorderModifierCommand,
+  SetModifierParamsCommand,
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -466,6 +628,14 @@ export const CommandType = z.enum([
   "set_parent",
   "clear_parent",
   "set_name",
+  "create_profile",
+  "edit_profile",
+  "extrude_profile",
+  "revolve_profile",
+  "add_modifier",
+  "remove_modifier",
+  "reorder_modifier",
+  "set_modifier_params",
 ]);
 export type CommandType = z.infer<typeof CommandType>;
 

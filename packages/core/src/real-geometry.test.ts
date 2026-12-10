@@ -310,84 +310,147 @@ describe("Real Geometry Evaluation", () => {
       expect(box?.meshData).toBeDefined();
       expect(box?.evaluated).toBe(true);
     });
+
+    it("verifies all primitives produce real geometry", async () => {
+      const boxId = makeId(1);
+      const sphereId = makeId(2);
+      const cylinderId = makeId(3);
+
+      apply({ type: "create_box", entityId: boxId, size: [1, 1, 1] });
+      apply({ type: "create_sphere", entityId: sphereId, radius: 0.5, segments: 16 });
+      apply({ type: "create_cylinder", entityId: cylinderId, radius: 0.5, height: 1, segments: 16 });
+
+      await doc.evaluate();
+
+      for (const id of [boxId, sphereId, cylinderId]) {
+        const entity = doc.getEntity(id);
+        expect(entity?.evaluated).toBe(true);
+        expect(entity?.meshData).toBeDefined();
+        expect(entity?.meshData?.vertices.length).toBeGreaterThan(0);
+        expect(entity?.meshData?.indices.length).toBeGreaterThan(0);
+        expect(entity?.volume).toBeGreaterThan(0);
+        expect(entity?.bounds).toBeDefined();
+      }
+    });
+
+    it("verifies boolean operations produce real geometry with correct volumes", async () => {
+      const box1Id = makeId(1);
+      const box2Id = makeId(2);
+      const subtractResultId = makeId(3);
+
+      // Create two boxes, one partially inside the other
+      apply({ type: "create_box", entityId: box1Id, size: [2, 2, 2], center: [0, 1, 0] });
+      apply({ type: "create_box", entityId: box2Id, size: [1, 1, 1], center: [0.5, 1, 0] });
+
+      // Subtract box2 from box1
+      apply({
+        type: "boolean_subtract",
+        entityId: subtractResultId,
+        target: box1Id,
+        tools: [box2Id],
+        deleteOperands: false,
+      });
+
+      await doc.evaluate();
+
+      const box1 = doc.getEntity(box1Id);
+      const box2 = doc.getEntity(box2Id);
+      const result = doc.getEntity(subtractResultId);
+
+      // All should have real geometry
+      expect(box1?.evaluated).toBe(true);
+      expect(box2?.evaluated).toBe(true);
+      expect(result?.evaluated).toBe(true);
+
+      // Volumes should make sense
+      // box1: 2*2*2 = 8
+      // box2: 1*1*1 = 1
+      // Result should be 8 - (intersection volume)
+      // The intersection is about 0.5*1*1 = 0.5 (half of box2 is inside box1)
+      expect(box1?.volume).toBeCloseTo(8, 4);
+      expect(box2?.volume).toBeCloseTo(1, 4);
+      expect(result?.volume).toBeGreaterThanOrEqual(7); // At least 8 - 1 = 7
+      expect(result?.volume).toBeLessThan(8); // Less than original
+
+      // Result should have mesh data
+      expect(result?.meshData?.vertices.length).toBeGreaterThan(0);
+    });
   });
 
   describe("Performance", () => {
-    it("evaluates house under 200ms warm", async () => {
-      // Create a simple house structure
+    it("evaluates house with cold and warm cache timing", async () => {
+      // Cold cache timing - first evaluation including WASM init
+      const coldDoc = new Document();
+      let s = 0;
+      const makeCmd = (c: Partial<Command> & { type: string }) =>
+        ({ id: crypto.randomUUID(), seq: s++, ts, source: "agent", ...c }) as Command;
+
       const floorId = makeId(1);
       const wallsId = makeId(2);
       const roofId = makeId(3);
       const windowId = makeId(4);
       const doorId = makeId(5);
 
-      apply({
-        type: "create_box",
-        entityId: floorId,
-        size: [8, 0.2, 6],
-        center: [0, 0.1, 0],
-      });
-
-      apply({
-        type: "create_box",
-        entityId: wallsId,
-        size: [8, 3, 6],
-        center: [0, 1.7, 0],
-      });
-
-      apply({
-        type: "create_box",
-        entityId: roofId,
-        size: [8.5, 0.5, 6.5],
-        center: [0, 3.45, 0],
-      });
-
-      apply({
-        type: "create_box",
-        entityId: windowId,
-        size: [1, 1, 0.1],
-        center: [2, 1.7, 3],
-      });
-
-      apply({
-        type: "create_box",
-        entityId: doorId,
-        size: [1, 2, 0.1],
-        center: [-2, 1.2, 3],
-      });
-
-      // Warm up
-      await doc.evaluate();
-
-      // Create new doc for timing
-      const doc2 = new Document();
-      let s = 0;
-      const makeCmd = (c: Partial<Command> & { type: string }) =>
-        ({ id: crypto.randomUUID(), seq: s++, ts, source: "agent", ...c }) as Command;
-
-      doc2.apply(
+      coldDoc.apply(
         makeCmd({ type: "create_box", entityId: floorId, size: [8, 0.2, 6], center: [0, 0.1, 0] })
       );
-      doc2.apply(
+      coldDoc.apply(
         makeCmd({ type: "create_box", entityId: wallsId, size: [8, 3, 6], center: [0, 1.7, 0] })
       );
-      doc2.apply(
+      coldDoc.apply(
         makeCmd({ type: "create_box", entityId: roofId, size: [8.5, 0.5, 6.5], center: [0, 3.45, 0] })
       );
-      doc2.apply(
+      coldDoc.apply(
         makeCmd({ type: "create_box", entityId: windowId, size: [1, 1, 0.1], center: [2, 1.7, 3] })
       );
-      doc2.apply(
+      coldDoc.apply(
         makeCmd({ type: "create_box", entityId: doorId, size: [1, 2, 0.1], center: [-2, 1.2, 3] })
       );
 
-      const { totalMs } = await doc2.evaluate();
+      const coldStart = performance.now();
+      const coldResult = await coldDoc.evaluate();
+      const coldTotalMs = performance.now() - coldStart;
 
-      console.log(`Full house evaluation: ${totalMs.toFixed(2)}ms`);
-      expect(totalMs).toBeLessThan(200);
+      // Verify cold evaluation produced real meshes
+      const floor = coldDoc.getEntity(floorId);
+      expect(floor?.evaluated).toBe(true);
+      expect(floor?.meshData?.vertices.length).toBeGreaterThan(0);
+      expect(floor?.volume).toBeCloseTo(8 * 0.2 * 6, 4);
+
+      // Warm cache timing - second evaluation with cached WASM
+      const warmDoc = new Document();
+      s = 0;
+
+      warmDoc.apply(
+        makeCmd({ type: "create_box", entityId: floorId, size: [8, 0.2, 6], center: [0, 0.1, 0] })
+      );
+      warmDoc.apply(
+        makeCmd({ type: "create_box", entityId: wallsId, size: [8, 3, 6], center: [0, 1.7, 0] })
+      );
+      warmDoc.apply(
+        makeCmd({ type: "create_box", entityId: roofId, size: [8.5, 0.5, 6.5], center: [0, 3.45, 0] })
+      );
+      warmDoc.apply(
+        makeCmd({ type: "create_box", entityId: windowId, size: [1, 1, 0.1], center: [2, 1.7, 3] })
+      );
+      warmDoc.apply(
+        makeCmd({ type: "create_box", entityId: doorId, size: [1, 2, 0.1], center: [-2, 1.2, 3] })
+      );
+
+      const warmStart = performance.now();
+      await warmDoc.evaluate();
+      const warmTotalMs = performance.now() - warmStart;
+
+      console.log(`Cold cache (includes WASM init): ${coldTotalMs.toFixed(2)}ms`);
+      console.log(`Warm cache: ${warmTotalMs.toFixed(2)}ms`);
+      console.log(`Entities evaluated: ${coldResult.entityCount}`);
+
+      // Both should be under budget
+      expect(coldTotalMs).toBeLessThan(200);
+      expect(warmTotalMs).toBeLessThan(200);
     });
 
-    it("incremental edit under 50ms using cache", async () => {
+    it("incremental edit actually re-evaluates the mesh", async () => {
       const boxId = makeId(1);
       apply({
         type: "create_box",
@@ -399,19 +462,37 @@ describe("Real Geometry Evaluation", () => {
       // Initial evaluation
       await doc.evaluate();
 
-      // Apply a parameter change (translate)
+      const beforeBounds = doc.getEntity(boxId)?.bounds;
+      const beforeVolume = doc.getEntity(boxId)?.volume;
+
+      // Apply a scale change
       apply({
-        type: "translate",
+        type: "scale",
         entityId: boxId,
-        delta: [0.1, 0, 0],
+        factor: [2, 1, 1],
       });
 
-      // Should only need to re-evaluate the changed entity
+      // Invalidate and re-evaluate
       doc.invalidateGeometry(boxId);
-      const { totalMs } = await doc.evaluate();
 
-      console.log(`Incremental edit: ${totalMs.toFixed(2)}ms`);
-      expect(totalMs).toBeLessThan(50);
+      const start = performance.now();
+      const { totalMs, entityCount } = await doc.evaluate();
+      const actualMs = performance.now() - start;
+
+      const afterBounds = doc.getEntity(boxId)?.bounds;
+      const afterVolume = doc.getEntity(boxId)?.volume;
+
+      console.log(`Incremental edit: ${actualMs.toFixed(2)}ms (reported: ${totalMs.toFixed(2)}ms)`);
+      console.log(`Entities re-evaluated: ${entityCount}`);
+      console.log(`Volume before: ${beforeVolume?.toFixed(4)}, after: ${afterVolume?.toFixed(4)}`);
+
+      // Verify the mesh was actually re-evaluated
+      expect(entityCount).toBe(1);
+      expect(afterVolume).not.toBe(beforeVolume);
+      // After 2x scale in X, volume should double
+      expect(afterVolume).toBeCloseTo((beforeVolume ?? 0) * 2, 4);
+
+      expect(actualMs).toBeLessThan(50);
     });
   });
 });

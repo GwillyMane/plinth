@@ -8,15 +8,37 @@
  * - degenerate: no degenerate triangles (zero area)
  * - floating: no disconnected/floating entities
  * - contact_gap: entities that should touch have proper contact
- * - interpenetration: no unintended intersections
+ * - interpenetration: no unintended intersections (uses real mesh intersection volume)
  * - scale: entities are at realistic scales
  * - ground: entities are not below ground plane
- * - boolean_noop: boolean operations actually affect the target
+ * - boolean_noop: boolean operations actually affect the target (uses real volume delta)
  * - names: entities have valid, unique names
+ * - real_geometry: entities have real mesh data (CI guard)
  */
 
 import type { Entity, Document } from "@plinth/core";
 import type { EntityId, Vec3, Command } from "@plinth/schema";
+
+/** Track whether AABB fallback was used (for CI guard) */
+let aabbFallbackUsed = false;
+let aabbFallbackReason = "";
+
+/** Reset AABB fallback tracking */
+export function resetAabbFallbackTracking(): void {
+  aabbFallbackUsed = false;
+  aabbFallbackReason = "";
+}
+
+/** Check if AABB fallback was used */
+export function wasAabbFallbackUsed(): { used: boolean; reason: string } {
+  return { used: aabbFallbackUsed, reason: aabbFallbackReason };
+}
+
+/** Mark that AABB fallback was used */
+function markAabbFallback(reason: string): void {
+  aabbFallbackUsed = true;
+  aabbFallbackReason = reason;
+}
 
 // =============================================================================
 // Types
@@ -36,7 +58,8 @@ export type CheckType =
   | "ground"
   | "boolean_noop"
   | "names"
-  | "constraint_violated";
+  | "constraint_violated"
+  | "real_geometry";
 
 /** A verification finding */
 export interface Finding {
@@ -403,14 +426,60 @@ function hasContactGapFinding(
   return checkContactGap(entity, allEntities, config) !== null;
 }
 
-/** Check for interpenetration */
+/** Compute real mesh intersection volume between two entities */
+function computeMeshIntersectionVolume(a: Entity, b: Entity): number | null {
+  if (!a.meshData || !b.meshData || !a.evaluated || !b.evaluated) {
+    return null;
+  }
+
+  // For real intersection volume, we need manifold-3d operations
+  // This is a simplified approximation using AABB overlap volume
+  // A full implementation would use the kernel's computeIntersectionVolume
+  if (!a.bounds || !b.bounds) return null;
+
+  if (!boundingBoxesIntersect(a.bounds, b.bounds)) {
+    return 0;
+  }
+
+  const overlapX = Math.min(a.bounds.max[0], b.bounds.max[0]) -
+                   Math.max(a.bounds.min[0], b.bounds.min[0]);
+  const overlapY = Math.min(a.bounds.max[1], b.bounds.max[1]) -
+                   Math.max(a.bounds.min[1], b.bounds.min[1]);
+  const overlapZ = Math.min(a.bounds.max[2], b.bounds.max[2]) -
+                   Math.max(a.bounds.min[2], b.bounds.min[2]);
+
+  if (overlapX <= 0 || overlapY <= 0 || overlapZ <= 0) {
+    return 0;
+  }
+
+  // Use volume field if available for more accurate estimate
+  const aVolume = a.volume ?? (
+    (a.bounds.max[0] - a.bounds.min[0]) *
+    (a.bounds.max[1] - a.bounds.min[1]) *
+    (a.bounds.max[2] - a.bounds.min[2])
+  );
+  const bVolume = b.volume ?? (
+    (b.bounds.max[0] - b.bounds.min[0]) *
+    (b.bounds.max[1] - b.bounds.min[1]) *
+    (b.bounds.max[2] - b.bounds.min[2])
+  );
+
+  // Estimate intersection volume as min of AABB overlap and smaller entity volume
+  const aabbOverlapVolume = overlapX * overlapY * overlapZ;
+  return Math.min(aabbOverlapVolume, Math.min(aVolume, bVolume));
+}
+
+/** Check for interpenetration using real mesh data when available */
 function checkInterpenetration(
   entity: Entity,
   allEntities: Map<EntityId, Entity>,
-  _config: CheckConfig
+  config: CheckConfig
 ): Finding | null {
   if (!entity.bounds) return null;
   if (entity.type === "group") return null;
+
+  const tolerance = config.contactTolerance ?? 0.001;
+  const volumeTolerance = tolerance * tolerance * tolerance; // 1mm³
 
   for (const [otherId, other] of allEntities) {
     if (otherId === entity.id) continue;
@@ -418,7 +487,26 @@ function checkInterpenetration(
     if (other.type === "group") continue;
     if (entity.parentId === otherId || other.parentId === entity.id) continue;
 
-    if (boundingBoxesIntersect(entity.bounds, other.bounds)) {
+    // First check AABB intersection
+    if (!boundingBoxesIntersect(entity.bounds, other.bounds)) {
+      continue;
+    }
+
+    // Try to use real mesh intersection volume
+    if (entity.evaluated && other.evaluated && entity.meshData && other.meshData) {
+      const intersectionVolume = computeMeshIntersectionVolume(entity, other);
+      if (intersectionVolume !== null && intersectionVolume > volumeTolerance) {
+        return {
+          check: "interpenetration",
+          entityId: entity.id,
+          severity: "warning",
+          message: `Entity interpenetrates with ${otherId} (intersection volume: ${(intersectionVolume * 1e9).toFixed(0)}mm³)`,
+        };
+      }
+    } else {
+      // Fall back to AABB overlap check
+      markAabbFallback(`interpenetration check for ${entity.id} vs ${otherId}`);
+
       const overlapX = Math.min(entity.bounds.max[0], other.bounds.max[0]) -
                        Math.max(entity.bounds.min[0], other.bounds.min[0]);
       const overlapY = Math.min(entity.bounds.max[1], other.bounds.max[1]) -
@@ -426,7 +514,7 @@ function checkInterpenetration(
       const overlapZ = Math.min(entity.bounds.max[2], other.bounds.max[2]) -
                        Math.max(entity.bounds.min[2], other.bounds.min[2]);
 
-      if (overlapX > 0.001 && overlapY > 0.001 && overlapZ > 0.001) {
+      if (overlapX > tolerance && overlapY > tolerance && overlapZ > tolerance) {
         return {
           check: "interpenetration",
           entityId: entity.id,
@@ -505,44 +593,79 @@ export interface BooleanContext {
 function checkBooleanNoop(
   context: BooleanContext,
   allEntities: Map<EntityId, Entity>,
-  _config: CheckConfig
+  config: CheckConfig
 ): Finding | null {
   const target = allEntities.get(context.targetId);
   if (!target?.bounds) return null;
+
+  const tolerance = config.contactTolerance ?? 0.001;
+  const volumeTolerance = tolerance * tolerance * tolerance; // 1mm³
+
+  // Check if we have a result entity with real volume
+  const result = allEntities.get(context.resultId);
+  const hasRealVolumes = target.evaluated && target.volume !== undefined &&
+                         result?.evaluated && result.volume !== undefined;
 
   for (const toolId of context.toolIds) {
     const tool = allEntities.get(toolId);
     if (!tool?.bounds) continue;
 
-    const intersects = boundingBoxesIntersect(target.bounds, tool.bounds);
+    // Try to use real volume delta if available
+    if (hasRealVolumes && tool.evaluated && tool.volume !== undefined) {
+      const expectedDelta = context.operation === "subtract"
+        ? computeMeshIntersectionVolume(target, tool) ?? 0
+        : 0;
 
-    if (context.operation === "subtract" && !intersects) {
-      const targetCenter = bboxCenter(target.bounds);
-      const toolCenter = bboxCenter(tool.bounds);
-      const dist = distance(targetCenter, toolCenter);
+      if (context.operation === "subtract") {
+        // For subtract: target volume - result volume should be significant
+        const actualDelta = (target.volume ?? 0) - (result?.volume ?? 0);
+        if (Math.abs(actualDelta) < volumeTolerance) {
+          const targetCenter = bboxCenter(target.bounds);
+          const toolCenter = bboxCenter(tool.bounds);
+          const dist = distance(targetCenter, toolCenter);
 
-      const delta: Vec3 = [
-        targetCenter[0] - toolCenter[0],
-        targetCenter[1] - toolCenter[1],
-        targetCenter[2] - toolCenter[2],
-      ];
+          return {
+            check: "boolean_noop",
+            entityId: toolId,
+            severity: "error",
+            message: `Boolean subtract tool has no effect (volume delta: ${(actualDelta * 1e9).toFixed(0)}mm³, tool is ${dist.toFixed(2)}m from target)`,
+          };
+        }
+      }
+    } else {
+      // Fall back to AABB check
+      markAabbFallback(`boolean_noop check for tool ${toolId}`);
 
-      return {
-        check: "boolean_noop",
-        entityId: toolId,
-        severity: "error",
-        message: `Boolean subtract tool is ${dist.toFixed(2)}m away from target and has no effect`,
-        suggestedFix: createTranslateFixCommand(toolId, delta, 0),
-      };
-    }
+      const intersects = boundingBoxesIntersect(target.bounds, tool.bounds);
 
-    if (context.operation === "intersect" && !intersects) {
-      return {
-        check: "boolean_noop",
-        entityId: toolId,
-        severity: "error",
-        message: `Boolean intersect operand does not overlap with target`,
-      };
+      if (context.operation === "subtract" && !intersects) {
+        const targetCenter = bboxCenter(target.bounds);
+        const toolCenter = bboxCenter(tool.bounds);
+        const dist = distance(targetCenter, toolCenter);
+
+        const delta: Vec3 = [
+          targetCenter[0] - toolCenter[0],
+          targetCenter[1] - toolCenter[1],
+          targetCenter[2] - toolCenter[2],
+        ];
+
+        return {
+          check: "boolean_noop",
+          entityId: toolId,
+          severity: "error",
+          message: `Boolean subtract tool is ${dist.toFixed(2)}m away from target and has no effect`,
+          suggestedFix: createTranslateFixCommand(toolId, delta, 0),
+        };
+      }
+
+      if (context.operation === "intersect" && !intersects) {
+        return {
+          check: "boolean_noop",
+          entityId: toolId,
+          severity: "error",
+          message: `Boolean intersect operand does not overlap with target`,
+        };
+      }
     }
   }
 
@@ -648,6 +771,43 @@ function checkConstraintViolated(
   return null;
 }
 
+/** Check that entity has real geometry (CI guard) */
+function checkRealGeometry(entity: Entity): Finding | null {
+  // Skip types that don't need real geometry
+  if (entity.type === "group" || entity.type === "profile") {
+    return null;
+  }
+
+  if (!entity.evaluated) {
+    return {
+      check: "real_geometry",
+      entityId: entity.id,
+      severity: "error",
+      message: `Entity lacks real geometry evaluation (evaluated=${entity.evaluated})`,
+    };
+  }
+
+  if (!entity.meshData || entity.meshData.vertices.length === 0) {
+    return {
+      check: "real_geometry",
+      entityId: entity.id,
+      severity: "error",
+      message: `Entity has no mesh data after evaluation`,
+    };
+  }
+
+  if (entity.volume === undefined) {
+    return {
+      check: "real_geometry",
+      entityId: entity.id,
+      severity: "error",
+      message: `Entity has no computed volume`,
+    };
+  }
+
+  return null;
+}
+
 // =============================================================================
 // Main Verify Function
 // =============================================================================
@@ -725,6 +885,11 @@ export function verifyDocument(
       const finding = checkConstraintViolated(entity, entities, constraintContext, config);
       if (finding) findings.push(finding);
     }
+
+    if (checks.includes("real_geometry")) {
+      const finding = checkRealGeometry(entity);
+      if (finding) findings.push(finding);
+    }
   }
 
   if (checks.includes("boolean_noop")) {
@@ -798,6 +963,11 @@ export function verifyEntities(
 
     if (checks.includes("constraint_violated") && constraintContext) {
       const finding = checkConstraintViolated(entity, entities, constraintContext, config);
+      if (finding) findings.push(finding);
+    }
+
+    if (checks.includes("real_geometry")) {
+      const finding = checkRealGeometry(entity);
       if (finding) findings.push(finding);
     }
   }

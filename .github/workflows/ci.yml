@@ -34,7 +34,7 @@ jobs:
         run: pnpm typecheck
 
       - name: Run tests
-        run: pnpm test -- --exclude '**/render-check.test.ts'
+        run: pnpm test
 
   spike-manifold:
     strategy:
@@ -105,7 +105,7 @@ jobs:
         run: pnpm spike:render
 
       - name: Run render-check tests (door visibility and labels)
-        run: pnpm vitest run packages/mcp/src/render-check.test.ts
+        run: pnpm vitest run --config vitest.spike.config.ts packages/mcp/src/render-check.test.ts
 
       - name: Upload render results
         uses: actions/upload-artifact@v4

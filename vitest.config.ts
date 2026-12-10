@@ -8,6 +8,7 @@ export default defineConfig({
       "**/node_modules/**",
       "**/dist/**",
       "**/spike-*.test.ts", // Spike tests are run in dedicated CI jobs
+      "**/render-check.test.ts", // Requires Playwright - runs in spike-render job
     ],
     testTimeout: 30000,
     hookTimeout: 30000,

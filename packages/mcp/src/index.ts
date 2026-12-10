@@ -232,11 +232,14 @@ interface StudioQueryResult {
   constraints?: Array<{ parentId: string; constraint: { type: string } }>;
 }
 
-function handleStudioQuery(input: unknown): StudioQueryResult {
+async function handleStudioQuery(input: unknown): Promise<StudioQueryResult> {
   const parsed = StudioQueryInput.safeParse(input);
   if (!parsed.success) {
     return {};
   }
+
+  // Evaluate pending geometry before querying
+  await document.evaluate();
 
   const { queries } = parsed.data;
   const result: StudioQueryResult = {};
@@ -304,11 +307,16 @@ function handleStudioQuery(input: unknown): StudioQueryResult {
 
       case "get_volume": {
         const entity = document.getEntity(query.entityId);
-        if (entity?.bounds) {
-          const sizeX = entity.bounds.max[0] - entity.bounds.min[0];
-          const sizeY = entity.bounds.max[1] - entity.bounds.min[1];
-          const sizeZ = entity.bounds.max[2] - entity.bounds.min[2];
-          result.volume = sizeX * sizeY * sizeZ;
+        if (entity) {
+          // Prefer real volume from geometry evaluation over bounds estimate
+          if (entity.volume !== undefined) {
+            result.volume = entity.volume;
+          } else if (entity.bounds) {
+            const sizeX = entity.bounds.max[0] - entity.bounds.min[0];
+            const sizeY = entity.bounds.max[1] - entity.bounds.min[1];
+            const sizeZ = entity.bounds.max[2] - entity.bounds.min[2];
+            result.volume = sizeX * sizeY * sizeZ;
+          }
         }
         break;
       }
@@ -394,8 +402,11 @@ interface StudioExportResult {
   data?: string;
 }
 
-function handleStudioExport(input: unknown): StudioExportResult {
+async function handleStudioExport(input: unknown): Promise<StudioExportResult> {
   const parsed = StudioExportInput.safeParse(input);
+
+  // Evaluate pending geometry before exporting
+  await document.evaluate();
 
   const options: GlbExportOptions = {};
   if (parsed.success) {
@@ -560,7 +571,7 @@ export function createServer(): Server {
         result = handleStudioRun(args);
         break;
       case "studio_query":
-        result = handleStudioQuery(args);
+        result = await handleStudioQuery(args);
         break;
       case "studio_verify":
         result = await handleStudioVerify(args);
@@ -592,7 +603,7 @@ export function createServer(): Server {
         break;
       }
       case "studio_export":
-        result = handleStudioExport(args);
+        result = await handleStudioExport(args);
         break;
       case "studio_reset":
         resetState();

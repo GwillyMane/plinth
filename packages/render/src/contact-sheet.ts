@@ -346,8 +346,9 @@ function generateHtml(
     const distance = sceneSize * 2;
     
     // Camera configurations
+    // Front camera at negative Z, looking toward positive Z (sees front wall at z=-3 where door is)
     const cameraConfigs = [
-      { type: 'ortho', pos: [sceneCenter[0], sceneCenter[1], sceneCenter[2] + distance], name: 'Front' },
+      { type: 'ortho', pos: [sceneCenter[0], sceneCenter[1], sceneCenter[2] - distance], name: 'Front' },
       { type: 'ortho', pos: [sceneCenter[0] + distance, sceneCenter[1], sceneCenter[2]], name: 'Right' },
       { type: 'ortho', pos: [sceneCenter[0], sceneCenter[1] + distance, sceneCenter[2]], name: 'Top', up: [0, 0, -1] },
       { type: 'persp', pos: null, name: 'Perspective' },

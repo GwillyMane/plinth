@@ -176,12 +176,14 @@ function handleStudioRun(input: unknown): StudioRunResult {
 
       // Store names from create commands that have a name field
       if (
-        (command.type === "create_box" ||
-         command.type === "create_sphere" ||
-         command.type === "create_cylinder") &&
-        command.name
+        command.type === "create_box" ||
+        command.type === "create_sphere" ||
+        command.type === "create_cylinder"
       ) {
-        entityNames.set(command.entityId, command.name);
+        const name = (command as { name?: string }).name;
+        if (name) {
+          entityNames.set(command.entityId, name);
+        }
       }
 
       if (command.type === "delete") {

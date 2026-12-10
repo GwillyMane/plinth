@@ -125,23 +125,29 @@ jobs:
 
       - name: Run render spike in container
         run: |
-          docker run --rm \
-            -v ${{ github.workspace }}/packages/render:/app/packages/render \
-            plinth-render-spike
+          # Run the container and copy outputs back
+          docker run --name spike-container plinth-render-spike
+          
+          # Copy results from container
+          docker cp spike-container:/app/packages/render/contact-sheet.png ./contact-sheet-container.png || true
+          docker cp spike-container:/app/packages/render/spike-results.json ./spike-results-container.json || true
+          
+          # Clean up
+          docker rm spike-container
 
       - name: Verify container output
         run: |
-          if [ -f packages/render/contact-sheet.png ]; then
+          if [ -f contact-sheet-container.png ]; then
             echo "✅ Contact sheet generated in container"
-            ls -la packages/render/contact-sheet.png
+            ls -la contact-sheet-container.png
           else
             echo "❌ Contact sheet not found"
             exit 1
           fi
           
-          if [ -f packages/render/spike-results.json ]; then
+          if [ -f spike-results-container.json ]; then
             echo "✅ Spike results generated in container"
-            cat packages/render/spike-results.json | jq '.success'
+            cat spike-results-container.json | jq '.success'
           else
             echo "❌ Spike results not found"
             exit 1
@@ -152,8 +158,8 @@ jobs:
         with:
           name: render-results-container
           path: |
-            packages/render/contact-sheet.png
-            packages/render/spike-results.json
+            contact-sheet-container.png
+            spike-results-container.json
           if-no-files-found: warn
 
   cross-os-hash-check:

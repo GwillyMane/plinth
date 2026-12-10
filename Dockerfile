@@ -3,8 +3,8 @@ FROM mcr.microsoft.com/playwright:v1.48.0-noble
 
 WORKDIR /app
 
-# Install pnpm
-RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
+# Install pnpm via npm (corepack has signature issues in some environments)
+RUN npm install -g pnpm@10.33.4
 
 # Copy package files
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

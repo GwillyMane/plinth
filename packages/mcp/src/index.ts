@@ -417,17 +417,33 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
     const renderEntities: RenderEntity[] = [];
     
     for (const [id, entity] of entities) {
-      if (entity.bounds) {
-        renderEntities.push({
-          id,
-          name: entityNames.get(id),
-          type: entity.type as "box" | "sphere" | "cylinder" | "group",
-          bounds: {
-            min: [entity.bounds.min[0], entity.bounds.min[1], entity.bounds.min[2]],
-            max: [entity.bounds.max[0], entity.bounds.max[1], entity.bounds.max[2]],
-          },
-        });
+      const renderEntity: RenderEntity = {
+        id,
+        name: entityNames.get(id),
+        type: entity.type as "box" | "sphere" | "cylinder" | "group",
+      };
+      
+      // Include real mesh data for accurate rendering
+      if (entity.meshData) {
+        renderEntity.meshData = {
+          vertices: Array.from(entity.meshData.vertices),
+          indices: Array.from(entity.meshData.indices),
+          normals: entity.meshData.normals ? Array.from(entity.meshData.normals) : undefined,
+        };
       }
+      
+      // Also include bounds as fallback
+      if (entity.bounds) {
+        renderEntity.bounds = {
+          min: [entity.bounds.min[0], entity.bounds.min[1], entity.bounds.min[2]],
+          max: [entity.bounds.max[0], entity.bounds.max[1], entity.bounds.max[2]],
+        };
+      }
+      
+      // Skip entities with neither mesh data nor bounds
+      if (!renderEntity.meshData && !renderEntity.bounds) continue;
+      
+      renderEntities.push(renderEntity);
     }
     
     let issueEntityIds: string[] = [];

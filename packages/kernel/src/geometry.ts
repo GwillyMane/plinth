@@ -605,7 +605,6 @@ export async function createManifoldFromMesh(
   });
 
   const manifold = new wasm.Manifold(mesh);
-  mesh.delete();
 
   return { _manifold: manifold, _module: wasm };
 }

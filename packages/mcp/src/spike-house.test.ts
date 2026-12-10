@@ -47,12 +47,16 @@ const DOOR_HEIGHT = 2.2;
 
 interface HouseIds {
   floor: string;
-  walls: string;
-  roof: string;
-  window1: string;
-  window2: string;
-  window3: string;
+  outerWalls: string;
+  innerWalls: string;
+  wallShell: string;
   doorHole: string;
+  wallsWithDoor: string;
+  window1Hole: string;
+  window2Hole: string;
+  window3Hole: string;
+  wallsFinal: string;
+  roof: string;
   chimney: string;
 }
 
@@ -63,13 +67,17 @@ function createHouseCommands(withFlaws: boolean): {
 } {
   const ids: HouseIds = {
     floor: "10000000-0000-0000-0000-000000000001",
-    walls: "10000000-0000-0000-0000-000000000002",
-    roof: "10000000-0000-0000-0000-000000000003",
-    window1: "10000000-0000-0000-0000-000000000004",
-    window2: "10000000-0000-0000-0000-000000000005",
-    window3: "10000000-0000-0000-0000-000000000006",
-    doorHole: "10000000-0000-0000-0000-000000000007",
-    chimney: "10000000-0000-0000-0000-000000000008",
+    outerWalls: "10000000-0000-0000-0000-000000000002",
+    innerWalls: "10000000-0000-0000-0000-000000000003",
+    wallShell: "10000000-0000-0000-0000-000000000004",
+    doorHole: "10000000-0000-0000-0000-000000000005",
+    wallsWithDoor: "10000000-0000-0000-0000-000000000006",
+    window1Hole: "10000000-0000-0000-0000-000000000007",
+    window2Hole: "10000000-0000-0000-0000-000000000008",
+    window3Hole: "10000000-0000-0000-0000-000000000009",
+    wallsFinal: "10000000-0000-0000-0000-00000000000a",
+    roof: "10000000-0000-0000-0000-00000000000b",
+    chimney: "10000000-0000-0000-0000-00000000000c",
   };
 
   let seq = 0;
@@ -77,6 +85,7 @@ function createHouseCommands(withFlaws: boolean): {
   const commands: Command[] = [];
   const booleanContexts: BooleanContext[] = [];
 
+  // Floor
   commands.push({
     id: "00000000-0000-0000-0000-000000000001",
     seq: seq++,
@@ -88,67 +97,49 @@ function createHouseCommands(withFlaws: boolean): {
     center: [0, 0.1, 0],
   });
 
+  // Outer walls (solid block)
   commands.push({
     id: "00000000-0000-0000-0000-000000000002",
     seq: seq++,
     ts,
     source: "agent",
     type: "create_box",
-    entityId: ids.walls,
+    entityId: ids.outerWalls,
     size: [HOUSE_WIDTH, HOUSE_HEIGHT, HOUSE_DEPTH],
     center: [0, HOUSE_HEIGHT / 2 + 0.2, 0],
   });
 
-  const roofY = withFlaws ? HOUSE_HEIGHT + 2 : HOUSE_HEIGHT + 0.2;
+  // Inner walls (to subtract for hollow shell)
+  const innerWidth = HOUSE_WIDTH - 2 * WALL_THICKNESS;
+  const innerDepth = HOUSE_DEPTH - 2 * WALL_THICKNESS;
   commands.push({
     id: "00000000-0000-0000-0000-000000000003",
     seq: seq++,
     ts,
     source: "agent",
     type: "create_box",
-    entityId: ids.roof,
-    size: [HOUSE_WIDTH + 1, 0.3, HOUSE_DEPTH + 1],
-    center: [0, roofY + 0.15, 0],
+    entityId: ids.innerWalls,
+    size: [innerWidth, HOUSE_HEIGHT, innerDepth],
+    center: [0, HOUSE_HEIGHT / 2 + 0.2, 0],
   });
 
+  // Boolean subtract inner from outer to create hollow shell
   commands.push({
     id: "00000000-0000-0000-0000-000000000004",
     seq: seq++,
     ts,
     source: "agent",
-    type: "create_box",
-    entityId: ids.window1,
-    size: [WINDOW_WIDTH, WINDOW_HEIGHT, WALL_THICKNESS * 2],
-    center: [-HOUSE_WIDTH / 2 + 1.5, 1.5, HOUSE_DEPTH / 2],
+    type: "boolean_subtract",
+    entityId: ids.wallShell,
+    target: ids.outerWalls,
+    tools: [ids.innerWalls],
+    deleteOperands: false,
   });
 
-  const window2Height = withFlaws ? 8 : WINDOW_HEIGHT;
-  commands.push({
-    id: "00000000-0000-0000-0000-000000000005",
-    seq: seq++,
-    ts,
-    source: "agent",
-    type: "create_box",
-    entityId: ids.window2,
-    size: [WINDOW_WIDTH, window2Height, WALL_THICKNESS * 2],
-    center: [HOUSE_WIDTH / 2 - 1.5, window2Height / 2 + 0.2, HOUSE_DEPTH / 2],
-  });
-
-  const window3Z = withFlaws ? HOUSE_DEPTH / 2 + 0.15 : HOUSE_DEPTH / 2;
-  commands.push({
-    id: "00000000-0000-0000-0000-000000000006",
-    seq: seq++,
-    ts,
-    source: "agent",
-    type: "create_box",
-    entityId: ids.window3,
-    size: [WINDOW_WIDTH, WINDOW_HEIGHT, WALL_THICKNESS * 2],
-    center: [HOUSE_WIDTH / 2 - 3, 1.5, window3Z],
-  });
-
+  // Door hole (placed at center front of house, or 5m away if flaw)
   const doorToolX = withFlaws ? -5 : 0;
   commands.push({
-    id: "00000000-0000-0000-0000-000000000007",
+    id: "00000000-0000-0000-0000-000000000005",
     seq: seq++,
     ts,
     source: "agent",
@@ -158,18 +149,95 @@ function createHouseCommands(withFlaws: boolean): {
     center: [doorToolX, DOOR_HEIGHT / 2 + 0.2, -HOUSE_DEPTH / 2],
   });
 
+  // Boolean subtract door from shell
+  commands.push({
+    id: "00000000-0000-0000-0000-000000000006",
+    seq: seq++,
+    ts,
+    source: "agent",
+    type: "boolean_subtract",
+    entityId: ids.wallsWithDoor,
+    target: ids.wallShell,
+    tools: [ids.doorHole],
+    deleteOperands: false,
+  });
+
+  // Track boolean context for door (for boolean_noop check)
   booleanContexts.push({
-    targetId: ids.walls,
+    targetId: ids.wallShell,
     toolIds: [ids.doorHole],
-    resultId: ids.walls,
+    resultId: ids.wallsWithDoor,
     operation: "subtract",
   });
 
+  // Window holes
+  commands.push({
+    id: "00000000-0000-0000-0000-000000000007",
+    seq: seq++,
+    ts,
+    source: "agent",
+    type: "create_box",
+    entityId: ids.window1Hole,
+    size: [WINDOW_WIDTH, WINDOW_HEIGHT, WALL_THICKNESS * 2],
+    center: [-HOUSE_WIDTH / 2 + 1.5, 1.5, HOUSE_DEPTH / 2],
+  });
+
+  const window2Height = withFlaws ? 8 : WINDOW_HEIGHT;
+  commands.push({
+    id: "00000000-0000-0000-0000-000000000008",
+    seq: seq++,
+    ts,
+    source: "agent",
+    type: "create_box",
+    entityId: ids.window2Hole,
+    size: [WINDOW_WIDTH, window2Height, WALL_THICKNESS * 2],
+    center: [HOUSE_WIDTH / 2 - 1.5, window2Height / 2 + 0.2, HOUSE_DEPTH / 2],
+  });
+
+  const window3Z = withFlaws ? HOUSE_DEPTH / 2 + 0.15 : HOUSE_DEPTH / 2;
+  commands.push({
+    id: "00000000-0000-0000-0000-000000000009",
+    seq: seq++,
+    ts,
+    source: "agent",
+    type: "create_box",
+    entityId: ids.window3Hole,
+    size: [WINDOW_WIDTH, WINDOW_HEIGHT, WALL_THICKNESS * 2],
+    center: [HOUSE_WIDTH / 2 - 3, 1.5, window3Z],
+  });
+
+  // Boolean subtract windows from walls
+  commands.push({
+    id: "00000000-0000-0000-0000-00000000000a",
+    seq: seq++,
+    ts,
+    source: "agent",
+    type: "boolean_subtract",
+    entityId: ids.wallsFinal,
+    target: ids.wallsWithDoor,
+    tools: [ids.window1Hole, ids.window2Hole, ids.window3Hole],
+    deleteOperands: false,
+  });
+
+  // Roof (floating if flaw)
+  const roofY = withFlaws ? HOUSE_HEIGHT + 2 : HOUSE_HEIGHT + 0.2;
+  commands.push({
+    id: "00000000-0000-0000-0000-00000000000b",
+    seq: seq++,
+    ts,
+    source: "agent",
+    type: "create_box",
+    entityId: ids.roof,
+    size: [HOUSE_WIDTH + 1, 0.3, HOUSE_DEPTH + 1],
+    center: [0, roofY + 0.15, 0],
+  });
+
+  // Chimney (sunk into roof if flaw)
   const chimneyY = withFlaws
     ? HOUSE_HEIGHT + 0.2 - 0.5
     : HOUSE_HEIGHT + 0.2 + 0.5;
   commands.push({
-    id: "00000000-0000-0000-0000-000000000008",
+    id: "00000000-0000-0000-0000-00000000000c",
     seq: seq++,
     ts,
     source: "agent",
@@ -196,7 +264,9 @@ describe("Seeded-Flaw House Test", () => {
       doc.apply(cmd);
     }
 
-    expect(doc.entityCount).toBe(8);
+    // 12 entities: floor, outerWalls, innerWalls, wallShell, doorHole, wallsWithDoor,
+    //              window1Hole, window2Hole, window3Hole, wallsFinal, roof, chimney
+    expect(doc.entityCount).toBe(12);
 
     // Evaluate real geometry
     const { totalMs, entityCount } = await doc.evaluate();
@@ -212,30 +282,57 @@ describe("Seeded-Flaw House Test", () => {
       }
     }
 
-    // Volume assertions
+    // Volume assertions for hollow walls
     const floor = doc.getEntity(ids.floor);
-    const walls = doc.getEntity(ids.walls);
+    const outerWalls = doc.getEntity(ids.outerWalls);
+    const innerWalls = doc.getEntity(ids.innerWalls);
+    const wallShell = doc.getEntity(ids.wallShell);
+    const wallsFinal = doc.getEntity(ids.wallsFinal);
     const roof = doc.getEntity(ids.roof);
+
+    // Calculate expected volumes
+    const outerVolume = HOUSE_WIDTH * HOUSE_HEIGHT * HOUSE_DEPTH;
+    const innerWidth = HOUSE_WIDTH - 2 * WALL_THICKNESS;
+    const innerDepth = HOUSE_DEPTH - 2 * WALL_THICKNESS;
+    const innerVolume = innerWidth * HOUSE_HEIGHT * innerDepth;
+    const shellVolume = outerVolume - innerVolume;
+    
+    // Window hole volumes (through wall thickness)
+    const window1Volume = WINDOW_WIDTH * WINDOW_HEIGHT * WALL_THICKNESS;
+    const window2Volume = WINDOW_WIDTH * 8 * WALL_THICKNESS; // window2 is 8m tall (flaw)
+    const window3Volume = 0; // window3 is 15cm off (flaw - doesn't subtract)
+    
+    // Door hole volume
+    const doorVolume = 0; // Door is 5m away (flaw - doesn't subtract)
     
     console.log(`\n=== Volume Report ===`);
-    console.log(`Floor: ${floor?.volume?.toFixed(4)} m³ (expected: ${((HOUSE_WIDTH + 0.4) * 0.2 * (HOUSE_DEPTH + 0.4)).toFixed(4)})`);
-    console.log(`Walls: ${walls?.volume?.toFixed(4)} m³ (expected: ${(HOUSE_WIDTH * HOUSE_HEIGHT * HOUSE_DEPTH).toFixed(4)})`);
-    console.log(`Roof: ${roof?.volume?.toFixed(4)} m³ (expected: ${((HOUSE_WIDTH + 1) * 0.3 * (HOUSE_DEPTH + 1)).toFixed(4)})`);
+    console.log(`Floor: ${floor?.volume?.toFixed(4)} m³`);
+    console.log(`Outer Walls: ${outerWalls?.volume?.toFixed(4)} m³ (expected: ${outerVolume.toFixed(4)})`);
+    console.log(`Inner Walls: ${innerWalls?.volume?.toFixed(4)} m³ (expected: ${innerVolume.toFixed(4)})`);
+    console.log(`Wall Shell: ${wallShell?.volume?.toFixed(4)} m³ (expected: ${shellVolume.toFixed(4)})`);
+    console.log(`Walls Final: ${wallsFinal?.volume?.toFixed(4)} m³`);
+    console.log(`Roof: ${roof?.volume?.toFixed(4)} m³`);
 
     expect(floor?.volume).toBeCloseTo((HOUSE_WIDTH + 0.4) * 0.2 * (HOUSE_DEPTH + 0.4), 2);
-    expect(walls?.volume).toBeCloseTo(HOUSE_WIDTH * HOUSE_HEIGHT * HOUSE_DEPTH, 2);
+    expect(outerWalls?.volume).toBeCloseTo(outerVolume, 2);
+    expect(innerWalls?.volume).toBeCloseTo(innerVolume, 2);
+    expect(wallShell?.volume).toBeCloseTo(shellVolume, 2);
     expect(roof?.volume).toBeCloseTo((HOUSE_WIDTH + 1) * 0.3 * (HOUSE_DEPTH + 1), 2);
 
     const entities = doc.getAllEntities();
     const namesContext: NamesContext = {
       entityNames: new Map([
         [ids.floor, "floor"],
-        [ids.walls, "walls"],
-        [ids.roof, "roof"],
-        [ids.window1, "window_1"],
-        [ids.window2, "window_2"],
-        [ids.window3, "window_3"],
+        [ids.outerWalls, "outer_walls"],
+        [ids.innerWalls, "inner_walls"],
+        [ids.wallShell, "wall_shell"],
         [ids.doorHole, "door_hole"],
+        [ids.wallsWithDoor, "walls_with_door"],
+        [ids.window1Hole, "window_1"],
+        [ids.window2Hole, "window_2"],
+        [ids.window3Hole, "window_3"],
+        [ids.wallsFinal, "walls_final"],
+        [ids.roof, "roof"],
         [ids.chimney, "chimney"],
       ]),
     };
@@ -279,7 +376,7 @@ describe("Seeded-Flaw House Test", () => {
     const expectedCodes: Record<string, string> = {};
 
     for (const finding of result.findings) {
-      if (finding.entityId === ids.window3 && finding.check === "contact_gap") {
+      if (finding.entityId === ids.window3Hole && finding.check === "contact_gap") {
         flawsDetected.window3ContactGap = true;
         expectedCodes.window_3 = finding.check;
       }
@@ -291,7 +388,7 @@ describe("Seeded-Flaw House Test", () => {
         flawsDetected.doorBooleanNoop = true;
         expectedCodes.door_hole = finding.check;
       }
-      if (finding.entityId === ids.window2 && finding.check === "scale") {
+      if (finding.entityId === ids.window2Hole && finding.check === "scale") {
         flawsDetected.window2Scale = true;
         expectedCodes.window_2 = finding.check;
       }
@@ -352,12 +449,16 @@ describe("Seeded-Flaw House Test", () => {
     const namesContext: NamesContext = {
       entityNames: new Map([
         [ids.floor, "floor"],
-        [ids.walls, "walls"],
-        [ids.roof, "roof"],
-        [ids.window1, "window_1"],
-        [ids.window2, "window_2"],
-        [ids.window3, "window_3"],
+        [ids.outerWalls, "outer_walls"],
+        [ids.innerWalls, "inner_walls"],
+        [ids.wallShell, "wall_shell"],
         [ids.doorHole, "door_hole"],
+        [ids.wallsWithDoor, "walls_with_door"],
+        [ids.window1Hole, "window_1"],
+        [ids.window2Hole, "window_2"],
+        [ids.window3Hole, "window_3"],
+        [ids.wallsFinal, "walls_final"],
+        [ids.roof, "roof"],
         [ids.chimney, "chimney"],
       ]),
     };
@@ -384,10 +485,10 @@ describe("Seeded-Flaw House Test", () => {
     );
 
     const flawIds = new Set([
-      ids.window3,
+      ids.window3Hole,
       ids.roof,
       ids.doorHole,
-      ids.window2,
+      ids.window2Hole,
       ids.chimney,
     ]);
 
@@ -407,7 +508,7 @@ describe("Seeded-Flaw House Test", () => {
         ts: Date.now(),
         source: "agent",
         type: "translate",
-        entityId: ids.window3,
+        entityId: ids.window3Hole,
         delta: [0, 0, -0.15],
       },
       {
@@ -416,7 +517,7 @@ describe("Seeded-Flaw House Test", () => {
         ts: Date.now(),
         source: "agent",
         type: "delete",
-        entityIds: [ids.window2],
+        entityIds: [ids.window2Hole],
       },
       {
         id: "f0000000-0000-0000-0000-000000000003",
@@ -424,7 +525,7 @@ describe("Seeded-Flaw House Test", () => {
         ts: Date.now(),
         source: "agent",
         type: "create_box",
-        entityId: ids.window2,
+        entityId: ids.window2Hole,
         size: [WINDOW_WIDTH, WINDOW_HEIGHT, WALL_THICKNESS * 2],
         center: [HOUSE_WIDTH / 2 - 1.5, WINDOW_HEIGHT / 2 + 0.2, HOUSE_DEPTH / 2],
       },

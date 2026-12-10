@@ -1,6 +1,6 @@
 # Plinth Agent Run Log
 
-**Timestamp:** 2026-12-10T02:17:00.661Z
+**Timestamp:** 2026-12-10T03:18:30.590Z
 
 ## Brief
 
@@ -39,13 +39,13 @@ The agent detects these via `studio_verify` and applies fixes.
 
 ## Images
 
-- **before:** `docs/house-before.png` (119.1 KB)
-- **after:** `docs/house-after.png` (119.7 KB)
+- **before:** `docs/house-before.png` (116.5 KB)
+- **after:** `docs/house-after.png` (116.6 KB)
 
 ## GLB Export
 
 - Size: 7132 bytes
-- Hash: 997c4909
+- Hash: 5f1c0093
 
 ## Schema/Description Changes
 

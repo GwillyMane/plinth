@@ -18,6 +18,11 @@ export interface RenderEntity {
     min: [number, number, number];
     max: [number, number, number];
   };
+  meshData?: {
+    vertices: number[];
+    indices: number[];
+    normals?: number[];
+  };
   color?: [number, number, number];
   highlighted?: boolean;
 }
@@ -117,26 +122,60 @@ function generateHtml(
     const entityMeshes = [];
     
     entities.forEach((entity, idx) => {
-      if (!entity.bounds) return;
-      
-      const size = [
-        entity.bounds.max[0] - entity.bounds.min[0],
-        entity.bounds.max[1] - entity.bounds.min[1],
-        entity.bounds.max[2] - entity.bounds.min[2],
-      ];
-      const center = [
-        (entity.bounds.min[0] + entity.bounds.max[0]) / 2,
-        (entity.bounds.min[1] + entity.bounds.max[1]) / 2,
-        (entity.bounds.min[2] + entity.bounds.max[2]) / 2,
-      ];
-      
       let geometry;
-      if (entity.type === 'sphere') {
-        geometry = new THREE.SphereGeometry(Math.max(...size) / 2, 32, 32);
-      } else if (entity.type === 'cylinder') {
-        geometry = new THREE.CylinderGeometry(size[0] / 2, size[0] / 2, size[1], 32);
+      let center = [0, 0, 0];
+      
+      // Use real mesh data if available, otherwise fall back to bounds
+      if (entity.meshData && entity.meshData.vertices.length > 0) {
+        // Build BufferGeometry from mesh data
+        geometry = new THREE.BufferGeometry();
+        const vertices = new Float32Array(entity.meshData.vertices);
+        geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+        
+        if (entity.meshData.indices.length > 0) {
+          const indices = new Uint32Array(entity.meshData.indices);
+          geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+        }
+        
+        if (entity.meshData.normals && entity.meshData.normals.length > 0) {
+          const normals = new Float32Array(entity.meshData.normals);
+          geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        } else {
+          geometry.computeVertexNormals();
+        }
+        
+        // Calculate center from geometry bounding box
+        geometry.computeBoundingBox();
+        if (geometry.boundingBox) {
+          center = [
+            (geometry.boundingBox.min.x + geometry.boundingBox.max.x) / 2,
+            (geometry.boundingBox.min.y + geometry.boundingBox.max.y) / 2,
+            (geometry.boundingBox.min.z + geometry.boundingBox.max.z) / 2,
+          ];
+        }
+      } else if (entity.bounds) {
+        // Fallback to AABB box from bounds
+        const size = [
+          entity.bounds.max[0] - entity.bounds.min[0],
+          entity.bounds.max[1] - entity.bounds.min[1],
+          entity.bounds.max[2] - entity.bounds.min[2],
+        ];
+        center = [
+          (entity.bounds.min[0] + entity.bounds.max[0]) / 2,
+          (entity.bounds.min[1] + entity.bounds.max[1]) / 2,
+          (entity.bounds.min[2] + entity.bounds.max[2]) / 2,
+        ];
+        
+        if (entity.type === 'sphere') {
+          geometry = new THREE.SphereGeometry(Math.max(...size) / 2, 32, 32);
+        } else if (entity.type === 'cylinder') {
+          geometry = new THREE.CylinderGeometry(size[0] / 2, size[0] / 2, size[1], 32);
+        } else {
+          geometry = new THREE.BoxGeometry(size[0], size[1], size[2]);
+        }
       } else {
-        geometry = new THREE.BoxGeometry(size[0], size[1], size[2]);
+        // No mesh data or bounds, skip
+        return;
       }
       
       const isIssue = issueIds.has(entity.id);
@@ -160,10 +199,15 @@ function generateHtml(
         color,
         roughness: 0.7,
         metalness: 0.1,
+        side: THREE.DoubleSide,
       });
       
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(center[0], center[1], center[2]);
+      
+      // Position at mesh center only for AABB fallback (meshData already has correct positions)
+      if (!entity.meshData || entity.meshData.vertices.length === 0) {
+        mesh.position.set(center[0], center[1], center[2]);
+      }
       
       // Label: name only (no id suffix)
       const label = entity.name || '';
@@ -184,7 +228,9 @@ function generateHtml(
         linewidth: 1,
       });
       const wireframe = new THREE.LineSegments(edges, lineMaterial);
-      wireframe.position.copy(mesh.position);
+      if (!entity.meshData || entity.meshData.vertices.length === 0) {
+        wireframe.position.copy(mesh.position);
+      }
       scene.add(wireframe);
       
       entityMeshes.push(mesh);
@@ -237,10 +283,32 @@ function generateHtml(
       max: [-Infinity, -Infinity, -Infinity] 
     };
     entities.forEach(e => {
-      if (!e.bounds) return;
+      let eBounds = null;
+      
+      // Use mesh data bounds if available
+      if (e.meshData && e.meshData.vertices.length > 0) {
+        const verts = e.meshData.vertices;
+        eBounds = {
+          min: [Infinity, Infinity, Infinity],
+          max: [-Infinity, -Infinity, -Infinity]
+        };
+        for (let i = 0; i < verts.length; i += 3) {
+          eBounds.min[0] = Math.min(eBounds.min[0], verts[i]);
+          eBounds.max[0] = Math.max(eBounds.max[0], verts[i]);
+          eBounds.min[1] = Math.min(eBounds.min[1], verts[i + 1]);
+          eBounds.max[1] = Math.max(eBounds.max[1], verts[i + 1]);
+          eBounds.min[2] = Math.min(eBounds.min[2], verts[i + 2]);
+          eBounds.max[2] = Math.max(eBounds.max[2], verts[i + 2]);
+        }
+      } else if (e.bounds) {
+        eBounds = e.bounds;
+      }
+      
+      if (!eBounds) return;
+      
       for (let i = 0; i < 3; i++) {
-        sceneBounds.min[i] = Math.min(sceneBounds.min[i], e.bounds.min[i]);
-        sceneBounds.max[i] = Math.max(sceneBounds.max[i], e.bounds.max[i]);
+        sceneBounds.min[i] = Math.min(sceneBounds.min[i], eBounds.min[i]);
+        sceneBounds.max[i] = Math.max(sceneBounds.max[i], eBounds.max[i]);
       }
     });
     

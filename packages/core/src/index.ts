@@ -289,6 +289,9 @@ export class Document {
   private _logHash = "00000000";
   private _geoHash = "00000000";
 
+  /** Reverse dependency map: operand -> set of boolean results that depend on it */
+  private booleanDependents = new Map<EntityId, Set<EntityId>>();
+
   get logHash(): string {
     return this._logHash;
   }
@@ -385,12 +388,11 @@ export class Document {
     const startTime = performance.now();
     const entitiesToEvaluate = [...this.pendingEvaluation];
 
-    // Build entity specs
+    // Build entity specs for ALL entities (not just pending ones)
+    // This ensures boolean dependencies can be resolved even if the
+    // operand wasn't explicitly invalidated
     const specs = new Map<EntityId, EntitySpec>();
-    for (const id of entitiesToEvaluate) {
-      const entity = this.entities.get(id);
-      if (!entity) continue;
-
+    for (const [id, entity] of this.entities) {
       const spec: EntitySpec = {
         id: entity.id,
         type: entity.type as EntitySpec["type"],
@@ -406,7 +408,7 @@ export class Document {
       specs.set(id, spec);
     }
 
-    // Evaluate in dependency order
+    // Evaluate pending entities in dependency order
     for (const id of entitiesToEvaluate) {
       const spec = specs.get(id);
       if (!spec) continue;
@@ -445,6 +447,34 @@ export class Document {
   invalidateGeometry(entityId: EntityId): void {
     this.evaluator.invalidate(entityId);
     this.pendingEvaluation.add(entityId);
+  }
+
+  /**
+   * Invalidate an entity and all boolean results that depend on it (transitively).
+   * Called when translate/rotate/scale modifies an entity.
+   */
+  private invalidateWithDependents(entityId: EntityId): void {
+    // Invalidate the entity itself
+    this.invalidateGeometry(entityId);
+
+    // Find all boolean results that depend on this entity (transitively)
+    const visited = new Set<EntityId>();
+    const toProcess = [entityId];
+
+    while (toProcess.length > 0) {
+      const current = toProcess.pop()!;
+      const dependents = this.booleanDependents.get(current);
+      if (dependents) {
+        for (const depId of dependents) {
+          if (!visited.has(depId)) {
+            visited.add(depId);
+            this.invalidateGeometry(depId);
+            // Also process this dependent's dependents (transitive)
+            toProcess.push(depId);
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -597,6 +627,8 @@ export class Document {
     this.nextSeq = 0;
     this._logHash = "00000000";
     this._geoHash = "00000000";
+    this.booleanDependents.clear();
+    this.pendingEvaluation.clear();
 
     this.bus.emit({
       type: "document:reset",
@@ -757,6 +789,8 @@ export class Document {
         const entity = this.entities.get(command.entityId);
         if (entity) {
           this.translateEntity(entity, command.delta);
+          // Invalidate dependent booleans and re-evaluate this entity
+          this.invalidateWithDependents(command.entityId);
         }
         break;
       }
@@ -768,6 +802,8 @@ export class Document {
             command.rotation,
             entity.transform.rotation
           );
+          // Invalidate dependent booleans and re-evaluate this entity
+          this.invalidateWithDependents(command.entityId);
         }
         break;
       }
@@ -780,6 +816,8 @@ export class Document {
             entity.transform.scale[1] * command.factor[1],
             entity.transform.scale[2] * command.factor[2],
           ];
+          // Invalidate dependent booleans and re-evaluate this entity
+          this.invalidateWithDependents(command.entityId);
         }
         break;
       }
@@ -860,11 +898,16 @@ export class Document {
                 command.type === "boolean_subtract" ? "subtract" : "intersect",
         };
 
+        // Collect all operand IDs for dependency tracking
+        const operandIds: EntityId[] = [];
+
         if (command.type === "boolean_subtract") {
           booleanOp.target = command.target;
           booleanOp.tools = [...command.tools];
+          operandIds.push(command.target, ...command.tools);
         } else {
           booleanOp.operands = [...command.operands];
+          operandIds.push(...command.operands);
         }
 
         this.entities.set(command.entityId, {
@@ -879,6 +922,14 @@ export class Document {
         });
 
         this.pendingEvaluation.add(command.entityId);
+
+        // Track reverse dependencies: operand -> results that depend on it
+        for (const operandId of operandIds) {
+          if (!this.booleanDependents.has(operandId)) {
+            this.booleanDependents.set(operandId, new Set());
+          }
+          this.booleanDependents.get(operandId)!.add(command.entityId);
+        }
 
         if (command.deleteOperands) {
           if (command.type === "boolean_subtract") {

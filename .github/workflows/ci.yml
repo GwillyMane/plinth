@@ -104,6 +104,9 @@ jobs:
       - name: Run render spike benchmark
         run: pnpm spike:render
 
+      - name: Run render-check tests (door visibility and labels)
+        run: pnpm vitest run --config vitest.spike.config.ts packages/mcp/src/render-check.test.ts
+
       - name: Upload render results
         uses: actions/upload-artifact@v4
         with:

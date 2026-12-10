@@ -163,6 +163,7 @@ export const CreateBoxCommand = CommandHeader.extend({
   entityId: EntityId.describe("ID for the new entity"),
   size: Vec3.describe("Box dimensions [width, height, depth] in meters"),
   center: Vec3.optional().describe("Center position, defaults to origin"),
+  name: z.string().optional().describe("Optional name for the entity"),
 });
 export type CreateBoxCommand = z.infer<typeof CreateBoxCommand>;
 
@@ -172,6 +173,7 @@ export const CreateSphereCommand = CommandHeader.extend({
   radius: z.number().positive().describe("Sphere radius in meters"),
   segments: z.number().int().min(4).max(128).optional().describe("Number of segments"),
   center: Vec3.optional().describe("Center position, defaults to origin"),
+  name: z.string().optional().describe("Optional name for the entity"),
 });
 export type CreateSphereCommand = z.infer<typeof CreateSphereCommand>;
 
@@ -182,6 +184,7 @@ export const CreateCylinderCommand = CommandHeader.extend({
   height: z.number().positive().describe("Cylinder height in meters"),
   segments: z.number().int().min(3).max(128).optional().describe("Number of segments"),
   center: Vec3.optional().describe("Center position, defaults to origin"),
+  name: z.string().optional().describe("Optional name for the entity"),
 });
 export type CreateCylinderCommand = z.infer<typeof CreateCylinderCommand>;
 
@@ -193,6 +196,7 @@ export const CreateConeCommand = CommandHeader.extend({
   height: z.number().positive().describe("Cone height in meters"),
   segments: z.number().int().min(3).max(128).optional().describe("Number of segments"),
   center: Vec3.optional().describe("Center position, defaults to origin"),
+  name: z.string().optional().describe("Optional name for the entity"),
 });
 export type CreateConeCommand = z.infer<typeof CreateConeCommand>;
 
@@ -204,6 +208,7 @@ export const CreateTorusCommand = CommandHeader.extend({
   majorSegments: z.number().int().min(3).max(128).optional(),
   minorSegments: z.number().int().min(3).max(128).optional(),
   center: Vec3.optional().describe("Center position, defaults to origin"),
+  name: z.string().optional().describe("Optional name for the entity"),
 });
 export type CreateTorusCommand = z.infer<typeof CreateTorusCommand>;
 

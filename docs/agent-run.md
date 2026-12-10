@@ -1,6 +1,6 @@
 # Plinth Agent Run Log
 
-**Timestamp:** 2026-12-10T03:52:43.204Z
+**Timestamp:** 2026-12-10T04:29:19.930Z
 
 ## Brief
 
@@ -31,20 +31,20 @@ rather than trying to modify boolean results (which are static meshes).
 | Entity Count | 12 |
 | Warnings | 0 |
 | Errors | 0 |
-| Info | 9 |
+| Info | 0 |
 | Status | ✅ CLEAN |
 
 **Result:** ✅ Fixed house verifies clean (M1 done gate passed)
 
 ## Images
 
-- **before:** `docs/house-before.png` (180.1 KB)
-- **after:** `docs/house-after.png` (175.5 KB)
+- **before:** `docs/house-before.png` (184.5 KB)
+- **after:** `docs/house-after.png` (179.3 KB)
 
 ## GLB Export
 
-- Size: 15588 bytes
-- Hash: c617a43a
+- Size: 15596 bytes
+- Hash: fb57652e
 
 ## Schema/Description Changes
 

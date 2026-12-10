@@ -178,7 +178,9 @@ function handleStudioRun(input: unknown): StudioRunResult {
       if (
         command.type === "create_box" ||
         command.type === "create_sphere" ||
-        command.type === "create_cylinder"
+        command.type === "create_cylinder" ||
+        command.type === "create_cone" ||
+        command.type === "create_torus"
       ) {
         const name = (command as { name?: string }).name;
         if (name) {
@@ -232,11 +234,14 @@ interface StudioQueryResult {
   constraints?: Array<{ parentId: string; constraint: { type: string } }>;
 }
 
-function handleStudioQuery(input: unknown): StudioQueryResult {
+async function handleStudioQuery(input: unknown): Promise<StudioQueryResult> {
   const parsed = StudioQueryInput.safeParse(input);
   if (!parsed.success) {
     return {};
   }
+
+  // Evaluate pending geometry before querying
+  await document.evaluate();
 
   const { queries } = parsed.data;
   const result: StudioQueryResult = {};
@@ -304,11 +309,16 @@ function handleStudioQuery(input: unknown): StudioQueryResult {
 
       case "get_volume": {
         const entity = document.getEntity(query.entityId);
-        if (entity?.bounds) {
-          const sizeX = entity.bounds.max[0] - entity.bounds.min[0];
-          const sizeY = entity.bounds.max[1] - entity.bounds.min[1];
-          const sizeZ = entity.bounds.max[2] - entity.bounds.min[2];
-          result.volume = sizeX * sizeY * sizeZ;
+        if (entity) {
+          // Prefer real volume from geometry evaluation over bounds estimate
+          if (entity.volume !== undefined) {
+            result.volume = entity.volume;
+          } else if (entity.bounds) {
+            const sizeX = entity.bounds.max[0] - entity.bounds.min[0];
+            const sizeY = entity.bounds.max[1] - entity.bounds.min[1];
+            const sizeZ = entity.bounds.max[2] - entity.bounds.min[2];
+            result.volume = sizeX * sizeY * sizeZ;
+          }
         }
         break;
       }
@@ -394,8 +404,11 @@ interface StudioExportResult {
   data?: string;
 }
 
-function handleStudioExport(input: unknown): StudioExportResult {
+async function handleStudioExport(input: unknown): Promise<StudioExportResult> {
   const parsed = StudioExportInput.safeParse(input);
+
+  // Evaluate pending geometry before exporting
+  await document.evaluate();
 
   const options: GlbExportOptions = {};
   if (parsed.success) {
@@ -425,6 +438,7 @@ interface StudioRenderResult {
   sizeKb?: number;
   width?: number;
   height?: number;
+  labels?: string[];
   error?: string;
 }
 
@@ -512,6 +526,11 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
       outputPath: renderInput.outputPath,
     });
     
+    // Collect rendered labels from entities with names
+    const labels = renderEntities
+      .filter(e => e.name)
+      .map(e => e.name!);
+    
     return {
       success: true,
       base64Png: result.base64Png,
@@ -519,6 +538,7 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
       sizeKb: result.sizeKb,
       width: result.width,
       height: result.height,
+      labels,
     };
   } catch (err) {
     return {
@@ -560,7 +580,7 @@ export function createServer(): Server {
         result = handleStudioRun(args);
         break;
       case "studio_query":
-        result = handleStudioQuery(args);
+        result = await handleStudioQuery(args);
         break;
       case "studio_verify":
         result = await handleStudioVerify(args);
@@ -583,6 +603,7 @@ export function createServer(): Server {
                   sizeKb: renderResult.sizeKb,
                   width: renderResult.width,
                   height: renderResult.height,
+                  labels: renderResult.labels,
                 }, null, 2),
               },
             ],
@@ -592,7 +613,7 @@ export function createServer(): Server {
         break;
       }
       case "studio_export":
-        result = handleStudioExport(args);
+        result = await handleStudioExport(args);
         break;
       case "studio_reset":
         resetState();

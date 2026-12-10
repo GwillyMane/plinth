@@ -1,12 +1,15 @@
 /**
  * Real Agent Run Script
  * 
- * Demonstrates the MCP tools by building a simple house with a planted flaw:
- * - Roof floating 1m above walls (triggers floating check)
- * - Window offset 15cm from wall (triggers contact_gap check)
+ * Demonstrates the MCP tools by building a house with hollow walls and boolean subtractions:
+ * - Hollow walls (outer shell minus inner cavity)
+ * - Door and windows cut through walls via boolean_subtract
+ * - Roof floating 1m above walls (planted flaw for floating check)
+ * - Window offset 15cm from wall (planted flaw for contact_gap check)
  * 
  * The agent detects these via verify, applies fixes, and ends with
- * 0 warning/error findings.
+ * 0 warning/error findings. The rendered contact sheets show real holes
+ * where the door and windows were cut through the hollow walls.
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -54,6 +57,11 @@ async function main() {
   const HOUSE_WIDTH = 8;
   const HOUSE_HEIGHT = 3;
   const HOUSE_DEPTH = 6;
+  const WALL_THICKNESS = 0.2;
+  const WINDOW_WIDTH = 1.2;
+  const WINDOW_HEIGHT = 1.5;
+  const DOOR_WIDTH = 1.0;
+  const DOOR_HEIGHT = 2.2;
 
   const transport = new StdioClientTransport({
     command: tsxPath,
@@ -71,9 +79,14 @@ async function main() {
 
   const ids = {
     floor: uuid(),
-    walls: uuid(),
+    outerWalls: uuid(),
+    innerWalls: uuid(),
+    wallShell: uuid(),
+    doorHole: uuid(),
+    wallsWithDoor: uuid(),
+    windowHole: uuid(),
+    wallsFinal: uuid(),
     roof: uuid(),
-    window: uuid(),
     chimney: uuid(),
   };
 
@@ -85,8 +98,8 @@ async function main() {
   let seq = 0;
   const ts = Date.now();
 
-  // Build house
-  console.log("\n=== Step 2: Build House ===");
+  // Build house with hollow walls and boolean subtractions
+  console.log("\n=== Step 2: Build House (Hollow Walls with Openings) ===");
   
   // Floor
   await client.callTool({
@@ -104,21 +117,121 @@ async function main() {
   });
   console.log("  Created floor");
 
-  // Walls (solid block - will serve as visual walls)
+  // Outer walls (solid block)
   await client.callTool({
     name: "studio_run",
     arguments: {
       commands: [{
         id: uuid(), seq: seq++, ts, source: "agent",
         type: "create_box",
-        entityId: ids.walls,
+        entityId: ids.outerWalls,
         size: [HOUSE_WIDTH, HOUSE_HEIGHT, HOUSE_DEPTH],
         center: [0, HOUSE_HEIGHT / 2 + 0.2, 0],
-        name: "walls",
+        name: "outer_walls",
       }],
     },
   });
-  console.log("  Created walls");
+  console.log("  Created outer walls");
+
+  // Inner walls (to subtract for hollow shell)
+  const innerWidth = HOUSE_WIDTH - 2 * WALL_THICKNESS;
+  const innerDepth = HOUSE_DEPTH - 2 * WALL_THICKNESS;
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "create_box",
+        entityId: ids.innerWalls,
+        size: [innerWidth, HOUSE_HEIGHT, innerDepth],
+        center: [0, HOUSE_HEIGHT / 2 + 0.2, 0],
+        name: "inner_walls",
+      }],
+    },
+  });
+  console.log("  Created inner cavity");
+
+  // Boolean subtract: wall shell = outer - inner
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "boolean_subtract",
+        entityId: ids.wallShell,
+        target: ids.outerWalls,
+        tools: [ids.innerWalls],
+        deleteOperands: false,
+      }],
+    },
+  });
+  console.log("  Created hollow wall shell (outer - inner)");
+
+  // Door hole (at front of house)
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "create_box",
+        entityId: ids.doorHole,
+        size: [DOOR_WIDTH, DOOR_HEIGHT, WALL_THICKNESS * 2],
+        center: [-1.5, DOOR_HEIGHT / 2 + 0.2, -HOUSE_DEPTH / 2],
+        name: "door_hole",
+      }],
+    },
+  });
+  console.log("  Created door cutout");
+
+  // Boolean subtract door from shell
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "boolean_subtract",
+        entityId: ids.wallsWithDoor,
+        target: ids.wallShell,
+        tools: [ids.doorHole],
+        deleteOperands: false,
+      }],
+    },
+  });
+  console.log("  Subtracted door from walls");
+
+  // Window hole - PLANTED FLAW: 15cm gap from wall
+  // Wall front face at z=3.0, window center at z=3.15 creates 15cm gap
+  const windowZ = HOUSE_DEPTH / 2 + 0.15;
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "create_box",
+        entityId: ids.windowHole,
+        size: [WINDOW_WIDTH, WINDOW_HEIGHT, WALL_THICKNESS * 2],
+        center: [1.5, 1.5, windowZ],
+        name: "window_hole",
+      }],
+    },
+  });
+  console.log(`  Created window cutout at z=${windowZ} (FLAW: 15cm gap from wall)`);
+
+  // Boolean subtract window from walls
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "boolean_subtract",
+        entityId: ids.wallsFinal,
+        target: ids.wallsWithDoor,
+        tools: [ids.windowHole],
+        deleteOperands: false,
+      }],
+    },
+  });
+  console.log("  Subtracted window from walls");
 
   // Roof - PLANTED FLAW: floating 1m above
   const correctRoofY = HOUSE_HEIGHT + 0.2 + 0.15;
@@ -138,25 +251,6 @@ async function main() {
     },
   });
   console.log(`  Created roof at y=${flawedRoofY} (FLAW: floating 1m)`);
-
-  // Window - PLANTED FLAW: 15cm gap from wall (outside wall surface)
-  // Wall back face at z=3.0, window back at z=3.15 creates 15cm gap
-  const windowZ = HOUSE_DEPTH / 2 + 0.35; // center at 3.35, back at 3.15, 15cm gap from wall at z=3.0
-  
-  await client.callTool({
-    name: "studio_run",
-    arguments: {
-      commands: [{
-        id: uuid(), seq: seq++, ts, source: "agent",
-        type: "create_box",
-        entityId: ids.window,
-        size: [1.2, 1.5, 0.4], // Window frame
-        center: [0, 1.5, windowZ],
-        name: "window",
-      }],
-    },
-  });
-  console.log(`  Created window at z=${windowZ} (FLAW: 15cm gap from wall)`);
 
   // Chimney on roof
   await client.callTool({
@@ -188,7 +282,7 @@ async function main() {
   
   // Find our planted flaws
   const roofFloating = warn1.find(f => f.check === "floating" && f.entityId === ids.roof);
-  const windowGap = warn1.find(f => f.check === "contact_gap" && f.entityId === ids.window);
+  const windowGap = warn1.find(f => f.check === "contact_gap" && f.entityId === ids.windowHole);
   
   console.log(`  Roof floating detected: ${roofFloating ? "YES" : "NO"}`);
   console.log(`  Window gap detected: ${windowGap ? "YES" : "NO"}`);
@@ -229,15 +323,15 @@ async function main() {
     console.log("  Fix roof: translate down 1m");
   }
   
-  // Fix window: move back 35cm to sit on wall surface (from z=3.35 to z=3.0)
+  // Fix window: move back 15cm to properly intersect wall surface
   if (windowGap) {
     fixes.push({
       id: uuid(), seq: seq++, ts: Date.now(), source: "agent",
       type: "translate",
-      entityId: ids.window,
-      delta: [0, 0, -0.35],
+      entityId: ids.windowHole,
+      delta: [0, 0, -0.15],
     });
-    console.log("  Fix window: translate -35cm Z to wall");
+    console.log("  Fix window: translate -15cm Z to wall");
   }
   
   // Move chimney with roof
@@ -269,7 +363,7 @@ async function main() {
   
   // Check if our planted flaws are fixed
   const roofStillFloating = warn2.some(f => f.check === "floating" && f.entityId === ids.roof);
-  const windowStillGap = warn2.some(f => f.check === "contact_gap" && f.entityId === ids.window);
+  const windowStillGap = warn2.some(f => f.check === "contact_gap" && f.entityId === ids.windowHole);
   
   console.log(`  Roof still floating: ${roofStillFloating ? "YES" : "NO"}`);
   console.log(`  Window still has gap: ${windowStillGap ? "YES" : "NO"}`);

@@ -413,10 +413,32 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
   const renderInput = input as StudioRenderInput;
   
   try {
+    // Evaluate geometry to get real mesh data
+    await document.evaluate();
+    
     const entities = document.getAllEntities();
     const renderEntities: RenderEntity[] = [];
     
+    // Collect all tool entity IDs from boolean operations - these are consumed by booleans
+    // and should not be rendered (we render the result instead)
+    const booleanToolIds = new Set<string>();
+    const booleanTargetIds = new Set<string>();
+    for (const ctx of booleanContexts) {
+      for (const toolId of ctx.toolIds) {
+        booleanToolIds.add(toolId);
+      }
+      // Also track targets that are consumed (not the same as the result)
+      if (ctx.targetId !== ctx.resultId) {
+        booleanTargetIds.add(ctx.targetId);
+      }
+    }
+    
     for (const [id, entity] of entities) {
+      // Skip boolean tool entities - they're consumed by the boolean operation
+      if (booleanToolIds.has(id)) continue;
+      // Skip intermediate boolean targets that aren't the final result
+      if (booleanTargetIds.has(id)) continue;
+      
       const renderEntity: RenderEntity = {
         id,
         name: entityNames.get(id),

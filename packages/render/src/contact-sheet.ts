@@ -407,26 +407,37 @@ function generateHtml(
       
       // Add entity labels for perspective view
       if (config.type === 'persp') {
-        ctx.font = '11px Arial';
+        ctx.font = 'bold 11px Arial';
         entityMeshes.forEach(mesh => {
-          const pos = mesh.position.clone().project(camera);
-          const x = col * TILE_SIZE + (pos.x + 1) / 2 * TILE_SIZE;
-          const y = row * TILE_SIZE + (-pos.y + 1) / 2 * TILE_SIZE;
+          // Get center of geometry bounding box for label position
+          const labelPos = new THREE.Vector3();
+          if (mesh.geometry.boundingBox) {
+            mesh.geometry.boundingBox.getCenter(labelPos);
+          } else {
+            labelPos.copy(mesh.position);
+          }
           
-          if (pos.z < 1 && pos.z > -1) {
+          const projected = labelPos.clone().project(camera);
+          const x = col * TILE_SIZE + (projected.x + 1) / 2 * TILE_SIZE;
+          const y = row * TILE_SIZE + (-projected.y + 1) / 2 * TILE_SIZE;
+          
+          if (projected.z < 1 && projected.z > -1) {
+            const labelText = mesh.userData.label || '';
+            if (!labelText) return;
+            
             // Background for label
-            const labelText = mesh.userData.label;
             const metrics = ctx.measureText(labelText);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-            ctx.fillRect(x + 3, y - 10, metrics.width + 4, 14);
+            const bgWidth = Math.max(metrics.width + 8, 20);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+            ctx.fillRect(x - bgWidth / 2, y - 8, bgWidth, 16);
             
             // Label text
-            if (mesh.userData.isIssue) {
-              ctx.fillStyle = mesh.userData.severity === 'error' ? '#cc0000' : '#cc6600';
-            } else {
-              ctx.fillStyle = '#333333';
-            }
-            ctx.fillText(labelText, x + 5, y);
+            ctx.fillStyle = mesh.userData.isIssue 
+              ? (mesh.userData.severity === 'error' ? '#ff6666' : '#ffaa00')
+              : '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.fillText(labelText, x, y + 4);
+            ctx.textAlign = 'left';
           }
         });
       }

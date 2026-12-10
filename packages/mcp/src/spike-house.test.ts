@@ -297,26 +297,42 @@ describe("Seeded-Flaw House Test", () => {
     const innerVolume = innerWidth * HOUSE_HEIGHT * innerDepth;
     const shellVolume = outerVolume - innerVolume;
     
-    // Window hole volumes (through wall thickness)
-    const window1Volume = WINDOW_WIDTH * WINDOW_HEIGHT * WALL_THICKNESS;
-    const window2Volume = WINDOW_WIDTH * 8 * WALL_THICKNESS; // window2 is 8m tall (flaw)
-    const window3Volume = 0; // window3 is 15cm off (flaw - doesn't subtract)
+    // Opening volumes that ACTUALLY subtract from the shell (flawed house):
+    // - window1: intersects front wall, subtracts WINDOW_WIDTH × WINDOW_HEIGHT × WALL_THICKNESS
+    // - window2: 8m tall but wall is 3m, so it only subtracts through the wall height
+    //   The window center is at y = window2Height/2 + 0.2 = 4.2, extending from y=0.2 to y=8.2
+    //   But the shell only exists from y=0.2 to y=3.2, so the actual intersection is 3m tall
+    // - window3: positioned 15cm off (flaw), PARTIAL intersection with wall
+    //   Window3 is at z=3.15, wall front face is at z=3.0. Window extends from z=2.95 to z=3.35.
+    //   The wall shell front face spans z=2.8 to z=3.0, so window3 intersects from z=2.95 to z=3.0 (5cm depth)
+    // - door: positioned 5m away (flaw), doesn't intersect wall - 0 volume
+    const window1SubtractVolume = WINDOW_WIDTH * WINDOW_HEIGHT * WALL_THICKNESS;
+    const window2SubtractVolume = WINDOW_WIDTH * HOUSE_HEIGHT * WALL_THICKNESS; // capped at wall height
+    const window3PartialDepth = 0.05; // window3 only partially intersects (5cm of 20cm wall thickness)
+    const window3SubtractVolume = WINDOW_WIDTH * WINDOW_HEIGHT * window3PartialDepth;
+    const doorSubtractVolume = 0; // 5m away - no intersection
     
-    // Door hole volume
-    const doorVolume = 0; // Door is 5m away (flaw - doesn't subtract)
+    // Expected wallsFinal = shell - all actual subtractions
+    const expectedWallsFinal = shellVolume - window1SubtractVolume - window2SubtractVolume - window3SubtractVolume - doorSubtractVolume;
     
-    console.log(`\n=== Volume Report ===`);
+    console.log(`\n=== Volume Report (Flawed House) ===`);
     console.log(`Floor: ${floor?.volume?.toFixed(4)} m³`);
     console.log(`Outer Walls: ${outerWalls?.volume?.toFixed(4)} m³ (expected: ${outerVolume.toFixed(4)})`);
     console.log(`Inner Walls: ${innerWalls?.volume?.toFixed(4)} m³ (expected: ${innerVolume.toFixed(4)})`);
     console.log(`Wall Shell: ${wallShell?.volume?.toFixed(4)} m³ (expected: ${shellVolume.toFixed(4)})`);
-    console.log(`Walls Final: ${wallsFinal?.volume?.toFixed(4)} m³`);
+    console.log(`\nOpening volumes (actual intersections):`);
+    console.log(`  window1: ${window1SubtractVolume.toFixed(4)} m³`);
+    console.log(`  window2: ${window2SubtractVolume.toFixed(4)} m³ (capped at wall height)`);
+    console.log(`  window3: ${window3SubtractVolume.toFixed(4)} m³ (flaw: 15cm off, only ${(window3PartialDepth * 100).toFixed(0)}% intersection)`);
+    console.log(`  door: ${doorSubtractVolume.toFixed(4)} m³ (flaw: 5m away, no intersection)`);
+    console.log(`\nWalls Final: ${wallsFinal?.volume?.toFixed(4)} m³ (expected: ${expectedWallsFinal.toFixed(4)})`);
     console.log(`Roof: ${roof?.volume?.toFixed(4)} m³`);
 
     expect(floor?.volume).toBeCloseTo((HOUSE_WIDTH + 0.4) * 0.2 * (HOUSE_DEPTH + 0.4), 2);
     expect(outerWalls?.volume).toBeCloseTo(outerVolume, 2);
     expect(innerWalls?.volume).toBeCloseTo(innerVolume, 2);
     expect(wallShell?.volume).toBeCloseTo(shellVolume, 2);
+    expect(wallsFinal?.volume).toBeCloseTo(expectedWallsFinal, 1); // walls_final assertion
     expect(roof?.volume).toBeCloseTo((HOUSE_WIDTH + 1) * 0.3 * (HOUSE_DEPTH + 1), 2);
 
     const entities = doc.getAllEntities();
@@ -592,6 +608,53 @@ describe("Seeded-Flaw House Test", () => {
       (f) => f.severity === "error"
     );
     expect(errorFindings.length).toBe(0);
+  });
+
+  it("clean house has correct wall volumes with all openings", async () => {
+    const { commands, ids } = createHouseCommands(false);
+    const cleanDoc = new Document();
+
+    for (const cmd of commands) {
+      cleanDoc.apply(cmd);
+    }
+
+    // Evaluate real geometry
+    await cleanDoc.evaluate();
+
+    // Get entities
+    const wallShell = cleanDoc.getEntity(ids.wallShell);
+    const wallsFinal = cleanDoc.getEntity(ids.wallsFinal);
+
+    // Calculate expected volumes for clean house
+    const outerVolume = HOUSE_WIDTH * HOUSE_HEIGHT * HOUSE_DEPTH;
+    const innerWidth = HOUSE_WIDTH - 2 * WALL_THICKNESS;
+    const innerDepth = HOUSE_DEPTH - 2 * WALL_THICKNESS;
+    const innerVolume = innerWidth * HOUSE_HEIGHT * innerDepth;
+    const shellVolume = outerVolume - innerVolume;
+
+    // In clean house, ALL openings properly subtract:
+    // - window1: full intersection (front wall)
+    // - window2: normal height (not 8m), full intersection
+    // - window3: properly positioned (not 15cm off), full intersection
+    // - door: properly positioned (not 5m away), full intersection
+    const window1Volume = WINDOW_WIDTH * WINDOW_HEIGHT * WALL_THICKNESS;
+    const window2Volume = WINDOW_WIDTH * WINDOW_HEIGHT * WALL_THICKNESS;
+    const window3Volume = WINDOW_WIDTH * WINDOW_HEIGHT * WALL_THICKNESS;
+    const doorVolume = DOOR_WIDTH * DOOR_HEIGHT * WALL_THICKNESS;
+
+    const expectedWallsFinal = shellVolume - window1Volume - window2Volume - window3Volume - doorVolume;
+
+    console.log(`\n=== Volume Report (Clean House) ===`);
+    console.log(`Wall Shell: ${wallShell?.volume?.toFixed(4)} m³ (expected: ${shellVolume.toFixed(4)})`);
+    console.log(`\nOpening volumes (all full intersections):`);
+    console.log(`  window1: ${window1Volume.toFixed(4)} m³`);
+    console.log(`  window2: ${window2Volume.toFixed(4)} m³`);
+    console.log(`  window3: ${window3Volume.toFixed(4)} m³`);
+    console.log(`  door: ${doorVolume.toFixed(4)} m³`);
+    console.log(`\nWalls Final: ${wallsFinal?.volume?.toFixed(4)} m³ (expected: ${expectedWallsFinal.toFixed(4)})`);
+
+    expect(wallShell?.volume).toBeCloseTo(shellVolume, 2);
+    expect(wallsFinal?.volume).toBeCloseTo(expectedWallsFinal, 1);
   });
 
   it("clean house has deterministic replay hashes", () => {

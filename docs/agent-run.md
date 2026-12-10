@@ -1,6 +1,6 @@
 # Plinth Agent Run Log
 
-**Timestamp:** 2026-12-10T03:18:30.590Z
+**Timestamp:** 2026-12-10T03:28:20.301Z
 
 ## Brief
 
@@ -12,7 +12,7 @@ The agent detects these via `studio_verify` and applies fixes.
 
 ## Initial Verification
 
-- Warnings: 4
+- Warnings: 8
 - Errors: 0
 - Roof floating detected: ✅
 - Window gap detected: ✅
@@ -28,10 +28,10 @@ The agent detects these via `studio_verify` and applies fixes.
 
 | Metric | Value |
 |--------|-------|
-| Entity Count | 5 |
-| Warnings | 5 |
+| Entity Count | 10 |
+| Warnings | 7 |
 | Errors | 0 |
-| Info | 5 |
+| Info | 10 |
 | Roof Fixed | ✅ |
 | Window Fixed | ✅ |
 
@@ -39,13 +39,13 @@ The agent detects these via `studio_verify` and applies fixes.
 
 ## Images
 
-- **before:** `docs/house-before.png` (116.5 KB)
-- **after:** `docs/house-after.png` (116.6 KB)
+- **before:** `docs/house-before.png` (185.1 KB)
+- **after:** `docs/house-after.png` (175.9 KB)
 
 ## GLB Export
 
-- Size: 7132 bytes
-- Hash: 5f1c0093
+- Size: 12612 bytes
+- Hash: 350b452e
 
 ## Schema/Description Changes
 

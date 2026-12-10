@@ -1,0 +1,263 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  typecheck-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm typecheck
+
+      - name: Run tests
+        run: pnpm test
+
+  spike-manifold:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run manifold spike test
+        run: pnpm vitest run --config vitest.spike.config.ts packages/kernel/src/spike-manifold.test.ts
+
+      - name: Run manifold spike benchmark
+        run: pnpm spike:manifold
+        
+      - name: Upload manifold results
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifold-results-${{ matrix.os }}
+          path: packages/kernel/spike-results.json
+          if-no-files-found: warn
+
+  spike-render:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm --filter @plinth/render exec playwright install chromium
+
+      - name: Run render spike test
+        run: pnpm vitest run --config vitest.spike.config.ts packages/render/src/spike-render.test.ts
+        
+      - name: Run render spike benchmark
+        run: pnpm spike:render
+
+      - name: Upload render results
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-results-${{ matrix.os }}
+          path: |
+            packages/render/contact-sheet.png
+            packages/render/spike-results.json
+          if-no-files-found: warn
+
+  spike-render-container:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build container
+        run: docker build -t plinth-render-spike .
+
+      - name: Run render spike in container
+        run: |
+          set +e  # Don't exit on error - we need to capture exit code and copy outputs
+          
+          # Run the container
+          docker run --name spike-container plinth-render-spike
+          SPIKE_EXIT=$?
+          
+          set -e  # Re-enable exit on error
+          
+          # Copy results from container (before cleanup)
+          docker cp spike-container:/app/packages/render/contact-sheet.png ./contact-sheet-container.png || true
+          docker cp spike-container:/app/packages/render/spike-results.json ./spike-results-container.json || true
+          
+          # Clean up
+          docker rm spike-container
+          
+          # Fail on spike exit code BEFORE checking for outputs
+          if [ $SPIKE_EXIT -ne 0 ]; then
+            echo "❌ Spike failed with exit code $SPIKE_EXIT"
+            exit $SPIKE_EXIT
+          fi
+          echo "✅ Spike completed successfully"
+
+      - name: Verify container output
+        run: |
+          if [ -f contact-sheet-container.png ]; then
+            echo "✅ Contact sheet generated in container"
+            ls -la contact-sheet-container.png
+          else
+            echo "❌ Contact sheet not found"
+            exit 1
+          fi
+          
+          if [ -f spike-results-container.json ]; then
+            echo "✅ Spike results generated in container"
+            cat spike-results-container.json | jq '.success'
+          else
+            echo "❌ Spike results not found"
+            exit 1
+          fi
+
+      - name: Upload container render results
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-results-container
+          path: |
+            contact-sheet-container.png
+            spike-results-container.json
+          if-no-files-found: warn
+
+  cross-os-hash-check:
+    needs: spike-manifold
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Ubuntu results
+        uses: actions/download-artifact@v4
+        with:
+          name: manifold-results-ubuntu-latest
+          path: results/ubuntu
+
+      - name: Download macOS results
+        uses: actions/download-artifact@v4
+        with:
+          name: manifold-results-macos-latest
+          path: results/macos
+
+      - name: Download Windows results
+        uses: actions/download-artifact@v4
+        with:
+          name: manifold-results-windows-latest
+          path: results/windows
+
+      - name: Compare cross-OS hashes and vertices
+        run: |
+          echo "=== Cross-OS Hash Comparison ==="
+          echo ""
+          
+          UBUNTU_HASH=$(cat results/ubuntu/spike-results.json | jq -r '.geometryHash')
+          MACOS_HASH=$(cat results/macos/spike-results.json | jq -r '.geometryHash')
+          WINDOWS_HASH=$(cat results/windows/spike-results.json | jq -r '.geometryHash')
+          
+          echo "Ubuntu hash:  $UBUNTU_HASH"
+          echo "macOS hash:   $MACOS_HASH"
+          echo "Windows hash: $WINDOWS_HASH"
+          echo ""
+          
+          if [ "$UBUNTU_HASH" = "$MACOS_HASH" ] && [ "$MACOS_HASH" = "$WINDOWS_HASH" ]; then
+            echo "✅ All hashes match across OSes!"
+          else
+            echo "⚠️ Hashes differ across OSes"
+            echo ""
+            echo "Computing maximum vertex deviation..."
+            
+            # Extract vertex samples and compute max deviation in micrometers
+            python3 << 'EOF'
+          import json
+          import sys
+          
+          with open('results/ubuntu/spike-results.json') as f:
+              ubuntu = json.load(f)
+          with open('results/macos/spike-results.json') as f:
+              macos = json.load(f)
+          with open('results/windows/spike-results.json') as f:
+              windows = json.load(f)
+          
+          ubuntu_verts = ubuntu['vertexSample']
+          macos_verts = macos['vertexSample']
+          windows_verts = windows['vertexSample']
+          
+          max_dev = 0
+          for i in range(min(len(ubuntu_verts), len(macos_verts), len(windows_verts))):
+              dev_um = abs(ubuntu_verts[i] - macos_verts[i]) * 1_000_000
+              max_dev = max(max_dev, dev_um)
+              dev_uw = abs(ubuntu_verts[i] - windows_verts[i]) * 1_000_000
+              max_dev = max(max_dev, dev_uw)
+              dev_mw = abs(macos_verts[i] - windows_verts[i]) * 1_000_000
+              max_dev = max(max_dev, dev_mw)
+          
+          print(f"Maximum vertex deviation: {max_dev:.6f} µm")
+          if max_dev > 1.0:
+              print(f"⚠️ Deviation exceeds 1 µm tolerance")
+          else:
+              print(f"✅ Deviation within 1 µm tolerance")
+          EOF
+          fi
+          
+          echo ""
+          echo "=== Volume Verification ==="
+          echo ""
+          echo "Ubuntu:"
+          cat results/ubuntu/spike-results.json | jq '{cylinderSegments, analyticTessellatedVolume, measuredVolume, volumeError, volumeCheckPassed}'
+          echo ""
+          echo "macOS:"
+          cat results/macos/spike-results.json | jq '{cylinderSegments, analyticTessellatedVolume, measuredVolume, volumeError, volumeCheckPassed}'
+          echo ""
+          echo "Windows:"
+          cat results/windows/spike-results.json | jq '{cylinderSegments, analyticTessellatedVolume, measuredVolume, volumeError, volumeCheckPassed}'

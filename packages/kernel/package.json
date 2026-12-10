@@ -1,0 +1,31 @@
+{
+  "name": "@plinth/kernel",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Manifold-3d wrapper for Plinth geometry operations",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "spike:manifold": "tsx src/spike-manifold.ts",
+    "bench:manifold": "tsx src/spike-manifold.ts --bench"
+  },
+  "dependencies": {
+    "manifold-3d": "^3.0.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

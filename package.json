@@ -1,0 +1,31 @@
+{
+  "name": "plinth",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "A lightweight, agent-first 3D modeling and world-building studio driven over MCP",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@10.33.4",
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "eslint . --ext .ts,.tsx",
+    "lint:fix": "eslint . --ext .ts,.tsx --fix",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "spike:manifold": "pnpm --filter @plinth/kernel run spike:manifold",
+    "spike:render": "pnpm --filter @plinth/render run spike:render"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "eslint": "^9.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

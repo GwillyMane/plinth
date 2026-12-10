@@ -4,6 +4,8 @@ import {
   boundingBoxesIntersect,
   verifyEntities,
   extractFixCommands,
+  resetAabbFallbackTracking,
+  wasAabbFallbackUsed,
   type BoundingBox,
   type CheckConfig,
   type BooleanContext,
@@ -389,6 +391,99 @@ describe("@plinth/verify", () => {
 
       expect(result.passed).toBe(true);
       expect(result.findings.filter((f) => f.check === "real_geometry")).toHaveLength(0);
+    });
+  });
+
+  describe("AABB fallback tracking", () => {
+    it("tracks AABB fallback when entity lacks real mesh data", () => {
+      resetAabbFallbackTracking();
+
+      const entities = new Map<string, Entity>([
+        [
+          "box1",
+          {
+            id: "box1",
+            type: "box",
+            transform: {
+              position: [0, 0.5, 0],
+              rotation: [0, 0, 0, 1],
+              scale: [1, 1, 1],
+            },
+            bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+          },
+        ],
+        [
+          "box2",
+          {
+            id: "box2",
+            type: "box",
+            transform: {
+              position: [0.2, 0.5, 0],
+              rotation: [0, 0, 0, 1],
+              scale: [1, 1, 1],
+            },
+            bounds: { min: [-0.3, 0, -0.5], max: [0.7, 1, 0.5] },
+          },
+        ],
+      ]);
+
+      const config: CheckConfig = { checks: ["interpenetration"] };
+      verifyEntities(entities, config);
+
+      const fallback = wasAabbFallbackUsed();
+      expect(fallback.used).toBe(true);
+      expect(fallback.reason).toContain("interpenetration");
+    });
+
+    it("does not track fallback for entities with real mesh data", () => {
+      resetAabbFallbackTracking();
+
+      const entities = new Map<string, Entity>([
+        [
+          "box1",
+          {
+            id: "box1",
+            type: "box",
+            transform: {
+              position: [0, 0.5, 0],
+              rotation: [0, 0, 0, 1],
+              scale: [1, 1, 1],
+            },
+            bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+            evaluated: true,
+            volume: 1.0,
+            meshData: {
+              vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+              indices: new Uint32Array([0, 1, 2]),
+            },
+          },
+        ],
+        [
+          "box2",
+          {
+            id: "box2",
+            type: "box",
+            transform: {
+              position: [0.2, 0.5, 0],
+              rotation: [0, 0, 0, 1],
+              scale: [1, 1, 1],
+            },
+            bounds: { min: [-0.3, 0, -0.5], max: [0.7, 1, 0.5] },
+            evaluated: true,
+            volume: 1.0,
+            meshData: {
+              vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+              indices: new Uint32Array([0, 1, 2]),
+            },
+          },
+        ],
+      ]);
+
+      const config: CheckConfig = { checks: ["interpenetration"] };
+      verifyEntities(entities, config);
+
+      const fallback = wasAabbFallbackUsed();
+      expect(fallback.used).toBe(false);
     });
   });
 });

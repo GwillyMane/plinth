@@ -310,4 +310,85 @@ describe("@plinth/verify", () => {
       expect(fixes[0]!.type).toBe("translate");
     });
   });
+
+  describe("real_geometry check (CI guard)", () => {
+    it("detects entity without real geometry", () => {
+      const entities = new Map<string, Entity>([
+        [
+          "unevaluated-box",
+          {
+            id: "unevaluated-box",
+            type: "box",
+            transform: {
+              position: [0, 0.5, 0],
+              rotation: [0, 0, 0, 1],
+              scale: [1, 1, 1],
+            },
+            bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+            evaluated: false,
+          },
+        ],
+      ]);
+
+      const config: CheckConfig = { checks: ["real_geometry"] };
+      const result = verifyEntities(entities, config);
+
+      expect(result.passed).toBe(false);
+      expect(result.findings.some((f) => f.check === "real_geometry")).toBe(true);
+    });
+
+    it("passes for entity with real geometry", () => {
+      const entities = new Map<string, Entity>([
+        [
+          "evaluated-box",
+          {
+            id: "evaluated-box",
+            type: "box",
+            transform: {
+              position: [0, 0.5, 0],
+              rotation: [0, 0, 0, 1],
+              scale: [1, 1, 1],
+            },
+            bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+            evaluated: true,
+            volume: 1.0,
+            meshData: {
+              vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+              indices: new Uint32Array([0, 1, 2]),
+            },
+          },
+        ],
+      ]);
+
+      const config: CheckConfig = { checks: ["real_geometry"] };
+      const result = verifyEntities(entities, config);
+
+      expect(result.passed).toBe(true);
+      expect(result.findings.filter((f) => f.check === "real_geometry")).toHaveLength(0);
+    });
+
+    it("skips groups and profiles", () => {
+      const entities = new Map<string, Entity>([
+        [
+          "my-group",
+          {
+            id: "my-group",
+            type: "group",
+            transform: {
+              position: [0, 0, 0],
+              rotation: [0, 0, 0, 1],
+              scale: [1, 1, 1],
+            },
+            children: [],
+          },
+        ],
+      ]);
+
+      const config: CheckConfig = { checks: ["real_geometry"] };
+      const result = verifyEntities(entities, config);
+
+      expect(result.passed).toBe(true);
+      expect(result.findings.filter((f) => f.check === "real_geometry")).toHaveLength(0);
+    });
+  });
 });

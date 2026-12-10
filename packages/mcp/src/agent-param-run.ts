@@ -226,10 +226,10 @@ async function renderAndSave(
   return { sizeKb: result.sizeKb };
 }
 
-function verify(
+async function verify(
   doc: Document,
   entityNames: Map<string, string>
-): { warnings: number; errors: number; infos: number; passed: boolean } {
+): Promise<{ warnings: number; errors: number; infos: number; passed: boolean }> {
   const entities = doc.getAllEntities();
   const namesCtx: NamesContext = { entityNames };
   const constraintCtx: ConstraintContext = {
@@ -250,7 +250,7 @@ function verify(
     ],
   };
 
-  const result = verifyEntities(entities, config, [], namesCtx, constraintCtx);
+  const result = await verifyEntities(entities, config, [], namesCtx, constraintCtx);
 
   const warnings = result.findings.filter((f) => f.severity === "warning").length;
   const errors = result.findings.filter((f) => f.severity === "error").length;
@@ -292,7 +292,7 @@ async function main() {
   console.log(`  Chimney: Y=[${chimney3?.bounds?.min[1]?.toFixed(2)}, ${chimney3?.bounds?.max[1]?.toFixed(2)}]`);
 
   console.log("\n=== Step 2: Verify Initial State ===");
-  const verify1 = verify(doc, entityNames);
+  const verify1 = await verify(doc, entityNames);
   console.log(`  Warnings: ${verify1.warnings}, Errors: ${verify1.errors}, Info: ${verify1.infos}`);
   console.log(`  Passed: ${verify1.passed ? "YES" : "NO"}`);
 
@@ -374,7 +374,7 @@ async function main() {
   console.log(`  Chimney: Y=[${chimney4?.bounds?.min[1]?.toFixed(2)}, ${chimney4?.bounds?.max[1]?.toFixed(2)}]`);
 
   console.log("\n=== Step 5: Verify After Change ===");
-  const verify2 = verify(doc, entityNames);
+  const verify2 = await verify(doc, entityNames);
   console.log(`  Warnings: ${verify2.warnings}, Errors: ${verify2.errors}, Info: ${verify2.infos}`);
   console.log(`  Passed: ${verify2.passed ? "YES" : "NO"}`);
 

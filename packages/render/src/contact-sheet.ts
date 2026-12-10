@@ -18,6 +18,11 @@ export interface RenderEntity {
     min: [number, number, number];
     max: [number, number, number];
   };
+  meshData?: {
+    vertices: number[];
+    indices: number[];
+    normals?: number[];
+  };
   color?: [number, number, number];
   highlighted?: boolean;
 }
@@ -102,32 +107,79 @@ function generateHtml(
     const warningColor = 0xffa500;
     const errorColor = 0xff3333;
     
+    // Hash function for stable colors
+    function hashId(id) {
+      let hash = 0;
+      for (let i = 0; i < id.length; i++) {
+        const char = id.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash;
+      }
+      return Math.abs(hash);
+    }
+
     // Create meshes for entities
     const entityMeshes = [];
-    let colorIndex = 0;
     
     entities.forEach((entity, idx) => {
-      if (!entity.bounds) return;
-      
-      const size = [
-        entity.bounds.max[0] - entity.bounds.min[0],
-        entity.bounds.max[1] - entity.bounds.min[1],
-        entity.bounds.max[2] - entity.bounds.min[2],
-      ];
-      const center = [
-        (entity.bounds.min[0] + entity.bounds.max[0]) / 2,
-        (entity.bounds.min[1] + entity.bounds.max[1]) / 2,
-        (entity.bounds.min[2] + entity.bounds.max[2]) / 2,
-      ];
-      
       let geometry;
-      if (entity.type === 'sphere') {
-        geometry = new THREE.SphereGeometry(Math.max(...size) / 2, 32, 32);
-      } else if (entity.type === 'cylinder') {
-        geometry = new THREE.CylinderGeometry(size[0] / 2, size[0] / 2, size[1], 32);
+      let center = [0, 0, 0];
+      
+      // Use real mesh data if available, otherwise fall back to bounds
+      if (entity.meshData && entity.meshData.vertices.length > 0) {
+        // Build BufferGeometry from mesh data
+        geometry = new THREE.BufferGeometry();
+        const vertices = new Float32Array(entity.meshData.vertices);
+        geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+        
+        if (entity.meshData.indices.length > 0) {
+          const indices = new Uint32Array(entity.meshData.indices);
+          geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+        }
+        
+        if (entity.meshData.normals && entity.meshData.normals.length > 0) {
+          const normals = new Float32Array(entity.meshData.normals);
+          geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        } else {
+          geometry.computeVertexNormals();
+        }
+        
+        // Calculate center from geometry bounding box
+        geometry.computeBoundingBox();
+        if (geometry.boundingBox) {
+          center = [
+            (geometry.boundingBox.min.x + geometry.boundingBox.max.x) / 2,
+            (geometry.boundingBox.min.y + geometry.boundingBox.max.y) / 2,
+            (geometry.boundingBox.min.z + geometry.boundingBox.max.z) / 2,
+          ];
+        }
+      } else if (entity.bounds) {
+        // Fallback to AABB box from bounds
+        const size = [
+          entity.bounds.max[0] - entity.bounds.min[0],
+          entity.bounds.max[1] - entity.bounds.min[1],
+          entity.bounds.max[2] - entity.bounds.min[2],
+        ];
+        center = [
+          (entity.bounds.min[0] + entity.bounds.max[0]) / 2,
+          (entity.bounds.min[1] + entity.bounds.max[1]) / 2,
+          (entity.bounds.min[2] + entity.bounds.max[2]) / 2,
+        ];
+        
+        if (entity.type === 'sphere') {
+          geometry = new THREE.SphereGeometry(Math.max(...size) / 2, 32, 32);
+        } else if (entity.type === 'cylinder') {
+          geometry = new THREE.CylinderGeometry(size[0] / 2, size[0] / 2, size[1], 32);
+        } else {
+          geometry = new THREE.BoxGeometry(size[0], size[1], size[2]);
+        }
       } else {
-        geometry = new THREE.BoxGeometry(size[0], size[1], size[2]);
+        // No mesh data or bounds, skip
+        return;
       }
+      
+      // Ensure bounding box is computed for all geometries (needed for labels)
+      geometry.computeBoundingBox();
       
       const isIssue = issueIds.has(entity.id);
       const severity = severities.get(entity.id);
@@ -141,22 +193,27 @@ function generateHtml(
       } else if (entity.color) {
         color = new THREE.Color(entity.color[0], entity.color[1], entity.color[2]);
       } else {
-        color = colorPalette[colorIndex % colorPalette.length];
-        colorIndex++;
+        // Stable color based on entity id hash
+        const colorIdx = hashId(entity.id) % colorPalette.length;
+        color = colorPalette[colorIdx];
       }
       
       const material = new THREE.MeshStandardMaterial({ 
         color,
         roughness: 0.7,
         metalness: 0.1,
+        side: THREE.DoubleSide,
       });
       
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(center[0], center[1], center[2]);
       
-      // Format label: name (short_id)
-      const shortId = entity.id.slice(0, 4);
-      const label = entity.name ? entity.name + ' (' + shortId + ')' : shortId;
+      // Position at mesh center only for AABB fallback (meshData already has correct positions)
+      if (!entity.meshData || entity.meshData.vertices.length === 0) {
+        mesh.position.set(center[0], center[1], center[2]);
+      }
+      
+      // Label: name only (no id suffix)
+      const label = entity.name || '';
       mesh.name = label;
       mesh.userData = { 
         id: entity.id, 
@@ -165,6 +222,7 @@ function generateHtml(
         label,
         severity,
       };
+      
       scene.add(mesh);
       
       // Add edge lines for readability
@@ -174,7 +232,9 @@ function generateHtml(
         linewidth: 1,
       });
       const wireframe = new THREE.LineSegments(edges, lineMaterial);
-      wireframe.position.copy(mesh.position);
+      if (!entity.meshData || entity.meshData.vertices.length === 0) {
+        wireframe.position.copy(mesh.position);
+      }
       scene.add(wireframe);
       
       entityMeshes.push(mesh);
@@ -227,10 +287,32 @@ function generateHtml(
       max: [-Infinity, -Infinity, -Infinity] 
     };
     entities.forEach(e => {
-      if (!e.bounds) return;
+      let eBounds = null;
+      
+      // Use mesh data bounds if available
+      if (e.meshData && e.meshData.vertices.length > 0) {
+        const verts = e.meshData.vertices;
+        eBounds = {
+          min: [Infinity, Infinity, Infinity],
+          max: [-Infinity, -Infinity, -Infinity]
+        };
+        for (let i = 0; i < verts.length; i += 3) {
+          eBounds.min[0] = Math.min(eBounds.min[0], verts[i]);
+          eBounds.max[0] = Math.max(eBounds.max[0], verts[i]);
+          eBounds.min[1] = Math.min(eBounds.min[1], verts[i + 1]);
+          eBounds.max[1] = Math.max(eBounds.max[1], verts[i + 1]);
+          eBounds.min[2] = Math.min(eBounds.min[2], verts[i + 2]);
+          eBounds.max[2] = Math.max(eBounds.max[2], verts[i + 2]);
+        }
+      } else if (e.bounds) {
+        eBounds = e.bounds;
+      }
+      
+      if (!eBounds) return;
+      
       for (let i = 0; i < 3; i++) {
-        sceneBounds.min[i] = Math.min(sceneBounds.min[i], e.bounds.min[i]);
-        sceneBounds.max[i] = Math.max(sceneBounds.max[i], e.bounds.max[i]);
+        sceneBounds.min[i] = Math.min(sceneBounds.min[i], eBounds.min[i]);
+        sceneBounds.max[i] = Math.max(sceneBounds.max[i], eBounds.max[i]);
       }
     });
     
@@ -327,31 +409,63 @@ function generateHtml(
       ctx.font = 'bold 16px Arial';
       ctx.fillText(config.name, col * TILE_SIZE + 10, row * TILE_SIZE + 26);
       
-      // Add entity labels for perspective view
-      if (config.type === 'persp') {
-        ctx.font = '11px Arial';
-        entityMeshes.forEach(mesh => {
-          const pos = mesh.position.clone().project(camera);
-          const x = col * TILE_SIZE + (pos.x + 1) / 2 * TILE_SIZE;
-          const y = row * TILE_SIZE + (-pos.y + 1) / 2 * TILE_SIZE;
-          
-          if (pos.z < 1 && pos.z > -1) {
-            // Background for label
-            const labelText = mesh.userData.label;
-            const metrics = ctx.measureText(labelText);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-            ctx.fillRect(x + 3, y - 10, metrics.width + 4, 14);
-            
-            // Label text
-            if (mesh.userData.isIssue) {
-              ctx.fillStyle = mesh.userData.severity === 'error' ? '#cc0000' : '#cc6600';
-            } else {
-              ctx.fillStyle = '#333333';
-            }
-            ctx.fillText(labelText, x + 5, y);
-          }
-        });
-      }
+      // Add entity labels - show more labels in perspective view
+      ctx.font = 'bold 10px Arial';
+      
+      const tileLeft = col * TILE_SIZE;
+      const tileRight = (col + 1) * TILE_SIZE;
+      const tileTop = row * TILE_SIZE;
+      const tileBottom = (row + 1) * TILE_SIZE;
+      
+      // Collect label data
+      const labelData = [];
+      entityMeshes.forEach(mesh => {
+        const labelText = mesh.userData.label || '';
+        if (!labelText) return;
+        
+        // Get bounding box center for label position
+        const labelPos = new THREE.Vector3();
+        if (mesh.geometry.boundingBox) {
+          mesh.geometry.boundingBox.getCenter(labelPos);
+        } else {
+          labelPos.copy(mesh.position);
+        }
+        
+        const projected = labelPos.clone().project(camera);
+        const x = col * TILE_SIZE + (projected.x + 1) / 2 * TILE_SIZE;
+        const y = row * TILE_SIZE + (-projected.y + 1) / 2 * TILE_SIZE;
+        
+        // Check if within visible frustum
+        if (projected.z >= 1 || projected.z <= -1) return;
+        
+        // Check if within tile bounds (with margin)
+        if (x < tileLeft - 50 || x > tileRight + 50) return;
+        if (y < tileTop - 50 || y > tileBottom + 50) return;
+        
+        labelData.push({ mesh, labelText, x, y, z: projected.z });
+      });
+      
+      // Sort by depth (furthest first so closest labels are drawn on top)
+      labelData.sort((a, b) => b.z - a.z);
+      
+      labelData.forEach(({ mesh, labelText, x: rawX, y: rawY }) => {
+        // Clamp labels to stay inside tile
+        const bgWidth = Math.max(ctx.measureText(labelText).width + 6, 16);
+        const x = Math.max(tileLeft + bgWidth / 2 + 5, Math.min(tileRight - bgWidth / 2 - 5, rawX));
+        const y = Math.max(tileTop + 32, Math.min(tileBottom - 10, rawY));
+        
+        // Background for label
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+        ctx.fillRect(x - bgWidth / 2, y - 7, bgWidth, 14);
+        
+        // Label text
+        ctx.fillStyle = mesh.userData.isIssue 
+          ? (mesh.userData.severity === 'error' ? '#ff6666' : '#ffaa00')
+          : '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(labelText, x, y + 3);
+        ctx.textAlign = 'left';
+      });
     });
     
     window.contactSheet = canvas;

@@ -81,19 +81,20 @@ describe("Real MCP Client Smoke Test", () => {
     const result = await client.listTools();
     
     expect(result.tools).toBeDefined();
-    expect(result.tools.length).toBe(5);
+    expect(result.tools.length).toBe(6);
     
     const toolNames = result.tools.map(t => t.name).sort();
     expect(toolNames).toEqual([
       "studio_export",
       "studio_query",
       "studio_render",
+      "studio_reset",
       "studio_run",
       "studio_verify",
     ]);
   }, 30000);
 
-  it("calls all 5 tools successfully", async () => {
+  it("calls all 6 tools successfully", async () => {
     transport = new StdioClientTransport({
       command: tsxPath,
       args: [serverEntry],
@@ -182,7 +183,40 @@ describe("Real MCP Client Smoke Test", () => {
     );
     expect(errorFindings).toEqual([]);
 
-    // 4. studio_render - render (may fail without browser but should not error)
+    // 4. studio_reset - reset document to empty state
+    const resetResult = await client.callTool({
+      name: "studio_reset",
+      arguments: {},
+    });
+    const resetContent = resetResult.content as ContentItem[];
+    expect(resetContent).toBeDefined();
+    const resetItem = resetContent[0]!;
+    expect(resetItem.type).toBe("text");
+    expect(resetItem.text).toBeDefined();
+    const resetJson = JSON.parse(resetItem.text!);
+    expect(resetJson.success).toBe(true);
+
+    // Recreate box for render/export tests
+    await client.callTool({
+      name: "studio_run",
+      arguments: {
+        commands: [
+          {
+            id: "c0000001-0000-0000-0000-000000000002",
+            seq: 1,
+            ts: Date.now(),
+            source: "agent",
+            type: "create_box",
+            entityId: "e0000001-0000-0000-0000-000000000002",
+            size: [2, 1, 1],
+            center: [0, 0.5, 0],
+            name: "foundation",
+          },
+        ],
+      },
+    });
+
+    // 5. studio_render - render (may fail without browser but should not error)
     const renderResult = await client.callTool({
       name: "studio_render",
       arguments: {
@@ -193,7 +227,7 @@ describe("Real MCP Client Smoke Test", () => {
     expect(renderContent).toBeDefined();
     // May be an error if Playwright isn't available, but should still respond
 
-    // 5. studio_export - export to GLB
+    // 6. studio_export - export to GLB
     const exportResult = await client.callTool({
       name: "studio_export",
       arguments: {

@@ -104,6 +104,13 @@ const TOOLS: Tool[] = [
       "Returns the exported data hash and byte length.",
     inputSchema: schemas.studio_export.input as Tool["inputSchema"],
   },
+  {
+    name: "studio_reset",
+    description:
+      "Reset the document to empty state, clearing all entities and boolean contexts. " +
+      "Use this to start fresh for a new scene.",
+    inputSchema: { type: "object", properties: {}, required: [] },
+  },
 ];
 
 // =============================================================================
@@ -165,6 +172,18 @@ function handleStudioRun(input: unknown): StudioRunResult {
 
       if (command.type === "set_name") {
         entityNames.set(command.entityId, command.name);
+      }
+
+      // Store names from create commands that have a name field
+      if (
+        command.type === "create_box" ||
+        command.type === "create_sphere" ||
+        command.type === "create_cylinder"
+      ) {
+        const name = (command as { name?: string }).name;
+        if (name) {
+          entityNames.set(command.entityId, name);
+        }
       }
 
       if (command.type === "delete") {
@@ -350,7 +369,7 @@ interface StudioVerifyResult {
   checksRun: string[];
 }
 
-function handleStudioVerify(input: unknown): StudioVerifyResult {
+async function handleStudioVerify(input: unknown): Promise<StudioVerifyResult> {
   const _parsed = StudioVerifyInput.safeParse(input);
 
   const config: CheckConfig = {};
@@ -359,7 +378,7 @@ function handleStudioVerify(input: unknown): StudioVerifyResult {
     getConstraints: (entityId: string) => document.getConstraints(entityId),
   };
 
-  const result = verifyDocument(document, config, booleanContexts, namesCtx, constraintCtx);
+  const result = await verifyDocument(document, config, booleanContexts, namesCtx, constraintCtx);
 
   return {
     passed: result.passed,
@@ -413,21 +432,59 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
   const renderInput = input as StudioRenderInput;
   
   try {
+    // Evaluate geometry to get real mesh data
+    await document.evaluate();
+    
     const entities = document.getAllEntities();
     const renderEntities: RenderEntity[] = [];
     
-    for (const [id, entity] of entities) {
-      if (entity.bounds) {
-        renderEntities.push({
-          id,
-          name: entityNames.get(id),
-          type: entity.type as "box" | "sphere" | "cylinder" | "group",
-          bounds: {
-            min: [entity.bounds.min[0], entity.bounds.min[1], entity.bounds.min[2]],
-            max: [entity.bounds.max[0], entity.bounds.max[1], entity.bounds.max[2]],
-          },
-        });
+    // Collect all tool entity IDs from boolean operations - these are consumed by booleans
+    // and should not be rendered (we render the result instead)
+    const booleanToolIds = new Set<string>();
+    const booleanTargetIds = new Set<string>();
+    for (const ctx of booleanContexts) {
+      for (const toolId of ctx.toolIds) {
+        booleanToolIds.add(toolId);
       }
+      // Also track targets that are consumed (not the same as the result)
+      if (ctx.targetId !== ctx.resultId) {
+        booleanTargetIds.add(ctx.targetId);
+      }
+    }
+    
+    for (const [id, entity] of entities) {
+      // Skip boolean tool entities - they're consumed by the boolean operation
+      if (booleanToolIds.has(id)) continue;
+      // Skip intermediate boolean targets that aren't the final result
+      if (booleanTargetIds.has(id)) continue;
+      
+      const renderEntity: RenderEntity = {
+        id,
+        name: entityNames.get(id),
+        type: entity.type as "box" | "sphere" | "cylinder" | "group",
+      };
+      
+      // Include real mesh data for accurate rendering
+      if (entity.meshData) {
+        renderEntity.meshData = {
+          vertices: Array.from(entity.meshData.vertices),
+          indices: Array.from(entity.meshData.indices),
+          normals: entity.meshData.normals ? Array.from(entity.meshData.normals) : undefined,
+        };
+      }
+      
+      // Also include bounds as fallback
+      if (entity.bounds) {
+        renderEntity.bounds = {
+          min: [entity.bounds.min[0], entity.bounds.min[1], entity.bounds.min[2]],
+          max: [entity.bounds.max[0], entity.bounds.max[1], entity.bounds.max[2]],
+        };
+      }
+      
+      // Skip entities with neither mesh data nor bounds
+      if (!renderEntity.meshData && !renderEntity.bounds) continue;
+      
+      renderEntities.push(renderEntity);
     }
     
     let issueEntityIds: string[] = [];
@@ -436,7 +493,7 @@ async function handleStudioRender(input: unknown): Promise<StudioRenderResult> {
     if (renderInput.highlightIssues) {
       const config: CheckConfig = {};
       const namesCtx: NamesContext = { entityNames };
-      const verifyResult = verifyDocument(document, config, booleanContexts, namesCtx);
+      const verifyResult = await verifyDocument(document, config, booleanContexts, namesCtx);
       
       // Only highlight warning and error findings, not info
       for (const finding of verifyResult.findings) {
@@ -506,7 +563,7 @@ export function createServer(): Server {
         result = handleStudioQuery(args);
         break;
       case "studio_verify":
-        result = handleStudioVerify(args);
+        result = await handleStudioVerify(args);
         break;
       case "studio_render": {
         const renderResult = await handleStudioRender(args);
@@ -536,6 +593,10 @@ export function createServer(): Server {
       }
       case "studio_export":
         result = handleStudioExport(args);
+        break;
+      case "studio_reset":
+        resetState();
+        result = { success: true, message: "Document reset to empty state" };
         break;
       default:
         return {

@@ -66,8 +66,24 @@ For Cursor, add to your `.cursor/mcp.json`:
 | `studio_run` | Execute commands that modify the document (create_box, translate, etc.) |
 | `studio_query` | Query document state (entity count, bounds, volume, etc.) |
 | `studio_verify` | Run verification checks (floating, interpenetration, scale, etc.) |
-| `studio_render` | Render views of the document |
+| `studio_render` | Render a 2x2 contact sheet with front/right/top ortho views + perspective |
 | `studio_export` | Export to file formats (GLB, glTF) |
+
+### Example Output
+
+The `studio_render` tool generates a 1024×1024 contact sheet with four views:
+- Front ortho (top-left)
+- Right ortho (top-right)
+- Top ortho (bottom-left)
+- Perspective at 35° FOV, 45° azimuth, 30° elevation (bottom-right)
+
+**Before fixes** (with `highlightIssues: true` to show verification findings in red):
+
+![Before contact sheet](docs/house-before.png)
+
+**After fixes**:
+
+![After contact sheet](docs/house-after.png)
 
 ## Philosophy
 

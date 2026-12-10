@@ -1,36 +1,443 @@
 /**
  * @plinth/mcp - MCP stdio server for Plinth
- * 
+ *
  * Exposes Plinth functionality via Model Context Protocol over stdio.
+ *
+ * Tools:
+ * - studio_run: Execute commands that modify the document
+ * - studio_query: Query document state
+ * - studio_verify: Run verification checks
+ * - studio_render: Render views (placeholder)
+ * - studio_export: Export to file formats
  */
 
-/** MCP server configuration */
-export interface McpServerConfig {
-  name: string;
-  version: string;
-}
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  type Tool,
+  type CallToolResult,
+} from "@modelcontextprotocol/sdk/types.js";
 
-/** Default server configuration */
-export const defaultConfig: McpServerConfig = {
-  name: "plinth",
-  version: "0.0.1",
-};
+import { Document } from "@plinth/core";
+import {
+  Command,
+  StudioRunInput,
+  StudioQueryInput,
+  StudioVerifyInput,
+  StudioExportInput,
+  getJsonSchemas,
+} from "@plinth/schema";
+import {
+  verifyDocument,
+  type CheckConfig,
+  type BooleanContext,
+  type NamesContext,
+} from "@plinth/verify";
+import { exportToGlb, type GlbExportOptions } from "@plinth/export";
 
-/** Tool definition for MCP */
-export interface ToolDefinition {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-}
+// =============================================================================
+// Server State
+// =============================================================================
 
-/** Placeholder tool definitions - will be expanded */
-export const tools: ToolDefinition[] = [
+/** Global document instance */
+let document = new Document();
+
+/** Entity names for name checking */
+const entityNames = new Map<string, string>();
+
+/** Boolean operation contexts for verification */
+const booleanContexts: BooleanContext[] = [];
+
+// =============================================================================
+// Tool Definitions
+// =============================================================================
+
+const schemas = getJsonSchemas();
+
+const TOOLS: Tool[] = [
   {
-    name: "plinth_status",
-    description: "Get the current status of the Plinth document",
-    inputSchema: {
-      type: "object",
-      properties: {},
-    },
+    name: "studio_run",
+    description:
+      "Execute one or more commands that modify the Plinth document. " +
+      "Commands include creating primitives (box, sphere, cylinder, cone, torus), " +
+      "transforms (translate, rotate, scale), boolean operations (union, subtract, intersect), " +
+      "and organization (delete, clone, group, ungroup).",
+    inputSchema: schemas.studio_run.input as Tool["inputSchema"],
+  },
+  {
+    name: "studio_query",
+    description:
+      "Query the current state of the Plinth document without modifying it. " +
+      "Queries include getting entity details, listing entities, getting bounds, " +
+      "volume, and surface area.",
+    inputSchema: schemas.studio_query.input as Tool["inputSchema"],
+  },
+  {
+    name: "studio_verify",
+    description:
+      "Run verification checks on the document to find issues. " +
+      "Checks include manifold, degenerate triangles, floating entities, " +
+      "contact gaps, interpenetration, scale, ground penetration, " +
+      "boolean no-ops, and naming issues.",
+    inputSchema: schemas.studio_verify.input as Tool["inputSchema"],
+  },
+  {
+    name: "studio_render",
+    description:
+      "Render a view of the document. Returns image data or a path to the rendered image.",
+    inputSchema: schemas.studio_render.input as Tool["inputSchema"],
+  },
+  {
+    name: "studio_export",
+    description:
+      "Export the document to a file format (GLB, glTF, STL, etc.). " +
+      "Returns the exported data hash and byte length.",
+    inputSchema: schemas.studio_export.input as Tool["inputSchema"],
   },
 ];
+
+// =============================================================================
+// Tool Handlers
+// =============================================================================
+
+interface StudioRunResult {
+  success: boolean;
+  executed: number;
+  logHash: string;
+  geoHash: string;
+  errors?: Array<{ commandId: string; message: string }>;
+}
+
+function handleStudioRun(input: unknown): StudioRunResult {
+  const parsed = StudioRunInput.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      executed: 0,
+      logHash: document.logHash,
+      geoHash: document.geoHash,
+      errors: [{ commandId: "", message: `Invalid input: ${parsed.error.message}` }],
+    };
+  }
+
+  const { commands } = parsed.data;
+  const errors: Array<{ commandId: string; message: string }> = [];
+  let executed = 0;
+
+  for (const command of commands) {
+    try {
+      document.apply(command);
+      executed++;
+
+      if (
+        command.type === "boolean_subtract" ||
+        command.type === "boolean_union" ||
+        command.type === "boolean_intersect"
+      ) {
+        booleanContexts.push({
+          targetId:
+            command.type === "boolean_subtract"
+              ? command.target
+              : command.operands[0]!,
+          toolIds:
+            command.type === "boolean_subtract"
+              ? command.tools
+              : command.operands.slice(1),
+          resultId: command.entityId,
+          operation:
+            command.type === "boolean_subtract"
+              ? "subtract"
+              : command.type === "boolean_union"
+                ? "union"
+                : "intersect",
+        });
+      }
+    } catch (err) {
+      errors.push({
+        commandId: command.id,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return {
+    success: errors.length === 0,
+    executed,
+    logHash: document.logHash,
+    geoHash: document.geoHash,
+    errors: errors.length > 0 ? errors : undefined,
+  };
+}
+
+interface EntityInfo {
+  id: string;
+  type: string;
+  position: [number, number, number];
+  bounds?: {
+    min: [number, number, number];
+    max: [number, number, number];
+  };
+}
+
+interface StudioQueryResult {
+  entities?: EntityInfo[];
+  entity?: EntityInfo;
+  bounds?: {
+    min: [number, number, number];
+    max: [number, number, number];
+  };
+  volume?: number;
+  surfaceArea?: number;
+}
+
+function handleStudioQuery(input: unknown): StudioQueryResult {
+  const parsed = StudioQueryInput.safeParse(input);
+  if (!parsed.success) {
+    return {};
+  }
+
+  const { queries } = parsed.data;
+  const result: StudioQueryResult = {};
+
+  for (const query of queries) {
+    switch (query.type) {
+      case "get_entity": {
+        const entity = document.getEntity(query.entityId);
+        if (entity) {
+          result.entity = {
+            id: entity.id,
+            type: entity.type,
+            position: entity.transform.position,
+            bounds: entity.bounds,
+          };
+        }
+        break;
+      }
+
+      case "list_entities": {
+        const entities = document.getAllEntities();
+        result.entities = [];
+        for (const [id, entity] of entities) {
+          if (entity.type === "group") continue;
+          result.entities.push({
+            id,
+            type: entity.type,
+            position: entity.transform.position,
+            bounds: entity.bounds,
+          });
+        }
+        break;
+      }
+
+      case "get_bounds": {
+        const entities = document.getAllEntities();
+        let minX = Infinity,
+          minY = Infinity,
+          minZ = Infinity;
+        let maxX = -Infinity,
+          maxY = -Infinity,
+          maxZ = -Infinity;
+
+        const targetIds = query.entityIds ?? [...entities.keys()];
+
+        for (const id of targetIds) {
+          const entity = entities.get(id);
+          if (!entity?.bounds) continue;
+          minX = Math.min(minX, entity.bounds.min[0]);
+          minY = Math.min(minY, entity.bounds.min[1]);
+          minZ = Math.min(minZ, entity.bounds.min[2]);
+          maxX = Math.max(maxX, entity.bounds.max[0]);
+          maxY = Math.max(maxY, entity.bounds.max[1]);
+          maxZ = Math.max(maxZ, entity.bounds.max[2]);
+        }
+
+        if (minX !== Infinity) {
+          result.bounds = {
+            min: [minX, minY, minZ],
+            max: [maxX, maxY, maxZ],
+          };
+        }
+        break;
+      }
+
+      case "get_volume": {
+        const entity = document.getEntity(query.entityId);
+        if (entity?.bounds) {
+          const sizeX = entity.bounds.max[0] - entity.bounds.min[0];
+          const sizeY = entity.bounds.max[1] - entity.bounds.min[1];
+          const sizeZ = entity.bounds.max[2] - entity.bounds.min[2];
+          result.volume = sizeX * sizeY * sizeZ;
+        }
+        break;
+      }
+
+      case "get_surface_area": {
+        const entity = document.getEntity(query.entityId);
+        if (entity?.bounds) {
+          const [w, h, d] = [
+            entity.bounds.max[0] - entity.bounds.min[0],
+            entity.bounds.max[1] - entity.bounds.min[1],
+            entity.bounds.max[2] - entity.bounds.min[2],
+          ];
+          result.surfaceArea = 2 * (w * h + h * d + d * w);
+        }
+        break;
+      }
+    }
+  }
+
+  return result;
+}
+
+interface StudioVerifyResult {
+  passed: boolean;
+  findings: Array<{
+    check: string;
+    entityId: string;
+    severity: string;
+    message: string;
+    suggestedFix?: Command;
+  }>;
+  checksRun: string[];
+}
+
+function handleStudioVerify(input: unknown): StudioVerifyResult {
+  const _parsed = StudioVerifyInput.safeParse(input);
+
+  const config: CheckConfig = {};
+  const namesCtx: NamesContext = { entityNames };
+
+  const result = verifyDocument(document, config, booleanContexts, namesCtx);
+
+  return {
+    passed: result.passed,
+    findings: result.findings,
+    checksRun: result.checksRun,
+  };
+}
+
+interface StudioExportResult {
+  format: string;
+  hash: string;
+  byteLength: number;
+  data?: string;
+}
+
+function handleStudioExport(input: unknown): StudioExportResult {
+  const parsed = StudioExportInput.safeParse(input);
+
+  const options: GlbExportOptions = {};
+  if (parsed.success) {
+    options.normals = parsed.data.includeNormals;
+    options.materials = parsed.data.includeMaterials;
+    options.binary = parsed.data.binary ?? true;
+  }
+
+  const result = exportToGlb(document, options);
+
+  return {
+    format: result.format,
+    hash: result.hash,
+    byteLength: result.byteLength,
+  };
+}
+
+function handleStudioRender(_input: unknown): { message: string } {
+  return {
+    message:
+      "Render functionality requires @plinth/render which uses Playwright. " +
+      "Use the render spike for headless rendering.",
+  };
+}
+
+// =============================================================================
+// MCP Server
+// =============================================================================
+
+/** Create and configure the MCP server */
+export function createServer(): Server {
+  const server = new Server(
+    {
+      name: "plinth",
+      version: "0.0.1",
+    },
+    {
+      capabilities: {
+        tools: {},
+      },
+    }
+  );
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: TOOLS,
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const { name, arguments: args } = request.params;
+
+    let result: unknown;
+
+    switch (name) {
+      case "studio_run":
+        result = handleStudioRun(args);
+        break;
+      case "studio_query":
+        result = handleStudioQuery(args);
+        break;
+      case "studio_verify":
+        result = handleStudioVerify(args);
+        break;
+      case "studio_render":
+        result = handleStudioRender(args);
+        break;
+      case "studio_export":
+        result = handleStudioExport(args);
+        break;
+      default:
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Unknown tool: ${name}`,
+            },
+          ],
+          isError: true,
+        };
+    }
+
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(result, null, 2),
+        },
+      ],
+    };
+  });
+
+  return server;
+}
+
+/** Reset server state (for testing) */
+export function resetState(): void {
+  document = new Document();
+  entityNames.clear();
+  booleanContexts.length = 0;
+}
+
+/** Get current document (for testing) */
+export function getDocument(): Document {
+  return document;
+}
+
+/** Run the MCP server on stdio */
+export async function runServer(): Promise<void> {
+  const server = createServer();
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+// Export types
+export type { Tool, CallToolResult };

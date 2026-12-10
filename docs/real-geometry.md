@@ -25,13 +25,13 @@ This demo shows real manifold-3d geometry evaluation with:
 
 ## Performance
 
-- Evaluation time: 49.89ms
+- Evaluation time: 44.68ms
 - Entities evaluated: 10
 
 ## Hashes
 
-- Log Hash: `9766d5e4`
-- Geo Hash: `aa04111a`
+- Log Hash: `9f94404d`
+- Geo Hash: `615f7e90`
 
 ## Verification
 

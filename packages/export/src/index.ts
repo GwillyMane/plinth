@@ -326,6 +326,7 @@ function getMeshForEntity(entity: Entity): MeshData | null {
     return {
       positions: entity.meshData.vertices,
       indices: entity.meshData.indices,
+      normals: entity.meshData.normals,
     };
   }
 

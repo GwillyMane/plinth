@@ -189,7 +189,7 @@ describe("Seeded-Flaw House Test", () => {
     doc = new Document();
   });
 
-  it("builds house with 5 flaws and detects all of them", () => {
+  it("builds house with 5 flaws and detects all of them", async () => {
     const { commands, ids, booleanContexts } = createHouseCommands(true);
 
     for (const cmd of commands) {
@@ -197,6 +197,34 @@ describe("Seeded-Flaw House Test", () => {
     }
 
     expect(doc.entityCount).toBe(8);
+
+    // Evaluate real geometry
+    const { totalMs, entityCount } = await doc.evaluate();
+    console.log(`\n=== Real Geometry Evaluation ===`);
+    console.log(`Evaluated ${entityCount} entities in ${totalMs.toFixed(2)}ms`);
+
+    // Verify all entities have real mesh data
+    for (const [id, entity] of doc.getAllEntities()) {
+      if (entity.type !== "group") {
+        expect(entity.evaluated).toBe(true);
+        expect(entity.meshData).toBeDefined();
+        expect(entity.volume).toBeGreaterThan(0);
+      }
+    }
+
+    // Volume assertions
+    const floor = doc.getEntity(ids.floor);
+    const walls = doc.getEntity(ids.walls);
+    const roof = doc.getEntity(ids.roof);
+    
+    console.log(`\n=== Volume Report ===`);
+    console.log(`Floor: ${floor?.volume?.toFixed(4)} m³ (expected: ${((HOUSE_WIDTH + 0.4) * 0.2 * (HOUSE_DEPTH + 0.4)).toFixed(4)})`);
+    console.log(`Walls: ${walls?.volume?.toFixed(4)} m³ (expected: ${(HOUSE_WIDTH * HOUSE_HEIGHT * HOUSE_DEPTH).toFixed(4)})`);
+    console.log(`Roof: ${roof?.volume?.toFixed(4)} m³ (expected: ${((HOUSE_WIDTH + 1) * 0.3 * (HOUSE_DEPTH + 1)).toFixed(4)})`);
+
+    expect(floor?.volume).toBeCloseTo((HOUSE_WIDTH + 0.4) * 0.2 * (HOUSE_DEPTH + 0.4), 2);
+    expect(walls?.volume).toBeCloseTo(HOUSE_WIDTH * HOUSE_HEIGHT * HOUSE_DEPTH, 2);
+    expect(roof?.volume).toBeCloseTo((HOUSE_WIDTH + 1) * 0.3 * (HOUSE_DEPTH + 1), 2);
 
     const entities = doc.getAllEntities();
     const namesContext: NamesContext = {
@@ -312,7 +340,7 @@ describe("Seeded-Flaw House Test", () => {
     expect(result.passed).toBe(false);
   });
 
-  it("fix commands resolve all flaws", () => {
+  it("fix commands resolve all flaws", async () => {
     const { commands: flawedCommands, ids, booleanContexts } =
       createHouseCommands(true);
 

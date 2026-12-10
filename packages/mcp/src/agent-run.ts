@@ -51,56 +51,52 @@ function uuid(): string {
   });
 }
 
-async function main() {
-  console.log("=== Plinth Agent Run ===\n");
-  
-  const HOUSE_WIDTH = 8;
-  const HOUSE_HEIGHT = 3;
-  const HOUSE_DEPTH = 6;
-  const WALL_THICKNESS = 0.2;
-  const WINDOW_WIDTH = 1.2;
-  const WINDOW_HEIGHT = 1.5;
-  const DOOR_WIDTH = 1.0;
-  const DOOR_HEIGHT = 2.2;
+const HOUSE_WIDTH = 8;
+const HOUSE_HEIGHT = 3;
+const HOUSE_DEPTH = 6;
+const WALL_THICKNESS = 0.2;
+const WINDOW_WIDTH = 1.2;
+const WINDOW_HEIGHT = 1.5;
+const DOOR_WIDTH = 1.0;
+const DOOR_HEIGHT = 2.2;
 
-  const transport = new StdioClientTransport({
-    command: tsxPath,
-    args: [serverEntry],
-    env: process.env as Record<string, string>,
-  });
+interface HouseIds {
+  floor: string;
+  outerWalls: string;
+  innerWalls: string;
+  wallShell: string;
+  doorHole: string;
+  wallsWithDoor: string;
+  window1Hole: string;
+  window2Hole: string;
+  window3Hole: string;
+  wallsFinal: string;
+  roof: string;
+  chimney: string;
+}
 
-  const client = new Client(
-    { name: "agent-run", version: "0.0.1" },
-    { capabilities: {} }
-  );
-
-  await client.connect(transport);
-  console.log("Connected to MCP server.\n");
-
-  const ids = {
+async function buildHouse(
+  client: Client,
+  withFlaws: boolean
+): Promise<{ ids: HouseIds; seq: number }> {
+  const ids: HouseIds = {
     floor: uuid(),
     outerWalls: uuid(),
     innerWalls: uuid(),
     wallShell: uuid(),
     doorHole: uuid(),
     wallsWithDoor: uuid(),
-    windowHole: uuid(),
+    window1Hole: uuid(),
+    window2Hole: uuid(),
+    window3Hole: uuid(),
     wallsFinal: uuid(),
     roof: uuid(),
     chimney: uuid(),
   };
 
-  // Discover tools
-  console.log("=== Step 1: Discover Tools ===");
-  const tools = (await client.listTools()).tools as Tool[];
-  tools.forEach(t => console.log(`  - ${t.name}`));
-
   let seq = 0;
   const ts = Date.now();
 
-  // Build house with hollow walls and boolean subtractions
-  console.log("\n=== Step 2: Build House (Hollow Walls with Openings) ===");
-  
   // Floor
   await client.callTool({
     name: "studio_run",
@@ -115,9 +111,8 @@ async function main() {
       }],
     },
   });
-  console.log("  Created floor");
 
-  // Outer walls (solid block)
+  // Outer walls
   await client.callTool({
     name: "studio_run",
     arguments: {
@@ -131,9 +126,8 @@ async function main() {
       }],
     },
   });
-  console.log("  Created outer walls");
 
-  // Inner walls (to subtract for hollow shell)
+  // Inner walls (for hollow shell)
   const innerWidth = HOUSE_WIDTH - 2 * WALL_THICKNESS;
   const innerDepth = HOUSE_DEPTH - 2 * WALL_THICKNESS;
   await client.callTool({
@@ -149,25 +143,31 @@ async function main() {
       }],
     },
   });
-  console.log("  Created inner cavity");
 
   // Boolean subtract: wall shell = outer - inner
   await client.callTool({
     name: "studio_run",
     arguments: {
-      commands: [{
-        id: uuid(), seq: seq++, ts, source: "agent",
-        type: "boolean_subtract",
-        entityId: ids.wallShell,
-        target: ids.outerWalls,
-        tools: [ids.innerWalls],
-        deleteOperands: false,
-      }],
+      commands: [
+        {
+          id: uuid(), seq: seq++, ts, source: "agent",
+          type: "boolean_subtract",
+          entityId: ids.wallShell,
+          target: ids.outerWalls,
+          tools: [ids.innerWalls],
+          deleteOperands: false,
+        },
+        {
+          id: uuid(), seq: seq++, ts, source: "agent",
+          type: "set_name",
+          entityId: ids.wallShell,
+          name: "wall_shell",
+        },
+      ],
     },
   });
-  console.log("  Created hollow wall shell (outer - inner)");
 
-  // Door hole (at front of house)
+  // Door hole (front wall, center-left)
   await client.callTool({
     name: "studio_run",
     arguments: {
@@ -181,62 +181,102 @@ async function main() {
       }],
     },
   });
-  console.log("  Created door cutout");
 
   // Boolean subtract door from shell
   await client.callTool({
     name: "studio_run",
     arguments: {
-      commands: [{
-        id: uuid(), seq: seq++, ts, source: "agent",
-        type: "boolean_subtract",
-        entityId: ids.wallsWithDoor,
-        target: ids.wallShell,
-        tools: [ids.doorHole],
-        deleteOperands: false,
-      }],
+      commands: [
+        {
+          id: uuid(), seq: seq++, ts, source: "agent",
+          type: "boolean_subtract",
+          entityId: ids.wallsWithDoor,
+          target: ids.wallShell,
+          tools: [ids.doorHole],
+          deleteOperands: false,
+        },
+        {
+          id: uuid(), seq: seq++, ts, source: "agent",
+          type: "set_name",
+          entityId: ids.wallsWithDoor,
+          name: "walls_door",
+        },
+      ],
     },
   });
-  console.log("  Subtracted door from walls");
 
-  // Window hole - PLANTED FLAW: 15cm gap from wall
-  // Wall front face at z=3.0, window center at z=3.15 creates 15cm gap
-  const windowZ = HOUSE_DEPTH / 2 + 0.15;
+  // Window 1: front wall, right side
   await client.callTool({
     name: "studio_run",
     arguments: {
       commands: [{
         id: uuid(), seq: seq++, ts, source: "agent",
         type: "create_box",
-        entityId: ids.windowHole,
+        entityId: ids.window1Hole,
         size: [WINDOW_WIDTH, WINDOW_HEIGHT, WALL_THICKNESS * 2],
-        center: [1.5, 1.5, windowZ],
-        name: "window_hole",
+        center: [1.5, 1.5, -HOUSE_DEPTH / 2],
+        name: "window_1",
       }],
     },
   });
-  console.log(`  Created window cutout at z=${windowZ} (FLAW: 15cm gap from wall)`);
 
-  // Boolean subtract window from walls
+  // Window 2: back wall - FLAW if withFlaws: positioned 15cm off
+  const window2Z = withFlaws ? HOUSE_DEPTH / 2 + 0.15 : HOUSE_DEPTH / 2;
   await client.callTool({
     name: "studio_run",
     arguments: {
       commands: [{
         id: uuid(), seq: seq++, ts, source: "agent",
-        type: "boolean_subtract",
-        entityId: ids.wallsFinal,
-        target: ids.wallsWithDoor,
-        tools: [ids.windowHole],
-        deleteOperands: false,
+        type: "create_box",
+        entityId: ids.window2Hole,
+        size: [WINDOW_WIDTH, WINDOW_HEIGHT, WALL_THICKNESS * 2],
+        center: [-1.5, 1.5, window2Z],
+        name: "window_2",
       }],
     },
   });
-  console.log("  Subtracted window from walls");
 
-  // Roof - PLANTED FLAW: floating 1m above
+  // Window 3: right wall
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [{
+        id: uuid(), seq: seq++, ts, source: "agent",
+        type: "create_box",
+        entityId: ids.window3Hole,
+        size: [WALL_THICKNESS * 2, WINDOW_HEIGHT, WINDOW_WIDTH],
+        center: [HOUSE_WIDTH / 2, 1.5, 0],
+        name: "window_3",
+      }],
+    },
+  });
+
+  // Boolean subtract windows from walls
+  await client.callTool({
+    name: "studio_run",
+    arguments: {
+      commands: [
+        {
+          id: uuid(), seq: seq++, ts, source: "agent",
+          type: "boolean_subtract",
+          entityId: ids.wallsFinal,
+          target: ids.wallsWithDoor,
+          tools: [ids.window1Hole, ids.window2Hole, ids.window3Hole],
+          deleteOperands: false,
+        },
+        {
+          id: uuid(), seq: seq++, ts, source: "agent",
+          type: "set_name",
+          entityId: ids.wallsFinal,
+          name: "walls",
+        },
+      ],
+    },
+  });
+
+  // Roof - FLAW if withFlaws: floating 1m above
   const correctRoofY = HOUSE_HEIGHT + 0.2 + 0.15;
-  const flawedRoofY = correctRoofY + 1.0;
-  
+  const roofY = withFlaws ? correctRoofY + 1.0 : correctRoofY;
   await client.callTool({
     name: "studio_run",
     arguments: {
@@ -245,12 +285,11 @@ async function main() {
         type: "create_box",
         entityId: ids.roof,
         size: [HOUSE_WIDTH + 1, 0.3, HOUSE_DEPTH + 1],
-        center: [0, flawedRoofY, 0],
+        center: [0, roofY, 0],
         name: "roof",
       }],
     },
   });
-  console.log(`  Created roof at y=${flawedRoofY} (FLAW: floating 1m)`);
 
   // Chimney on roof
   await client.callTool({
@@ -261,35 +300,65 @@ async function main() {
         type: "create_box",
         entityId: ids.chimney,
         size: [0.6, 1.2, 0.6],
-        center: [2.5, flawedRoofY + 0.15 + 0.6, 0],
+        center: [2.5, roofY + 0.15 + 0.6, 0],
         name: "chimney",
       }],
     },
   });
-  console.log("  Created chimney on roof");
 
-  // Initial verification
-  console.log("\n=== Step 3: Initial Verification ===");
+  return { ids, seq };
+}
+
+async function main() {
+  console.log("=== Plinth Agent Run ===\n");
+
+  const transport = new StdioClientTransport({
+    command: tsxPath,
+    args: [serverEntry],
+    env: process.env as Record<string, string>,
+  });
+
+  const client = new Client(
+    { name: "agent-run", version: "0.0.1" },
+    { capabilities: {} }
+  );
+
+  await client.connect(transport);
+  console.log("Connected to MCP server.\n");
+
+  // Discover tools
+  console.log("=== Step 1: Discover Tools ===");
+  const tools = (await client.listTools()).tools as Tool[];
+  tools.forEach(t => console.log(`  - ${t.name}`));
+
+  // ============================================================
+  // FLAWED HOUSE (before)
+  // ============================================================
+  console.log("\n=== Step 2: Build FLAWED House ===");
+  console.log("  Building house with planted flaws:");
+  console.log("  - Roof floating 1m above walls");
+  console.log("  - Window 2 offset 15cm from wall (partial intersection)");
   
+  const { ids: flawedIds } = await buildHouse(client, true);
+  console.log("  Created 12 entities (floor, walls, 3 windows, door, roof, chimney)");
+
+  // Verify flawed house
+  console.log("\n=== Step 3: Verify Flawed House ===");
   const verify1 = await client.callTool({ name: "studio_verify", arguments: {} });
   const v1 = JSON.parse((verify1.content as ContentItem[])[0]!.text!);
   const findings1 = v1.findings as Finding[];
   
   const warn1 = findings1.filter(f => f.severity === "warning");
   const err1 = findings1.filter(f => f.severity === "error");
-  
   console.log(`  Warnings: ${warn1.length}, Errors: ${err1.length}`);
   
-  // Find our planted flaws
-  const roofFloating = warn1.find(f => f.check === "floating" && f.entityId === ids.roof);
-  const windowGap = warn1.find(f => f.check === "contact_gap" && f.entityId === ids.windowHole);
-  
-  console.log(`  Roof floating detected: ${roofFloating ? "YES" : "NO"}`);
-  console.log(`  Window gap detected: ${windowGap ? "YES" : "NO"}`);
+  const roofFloating = warn1.find(f => f.check === "floating" && f.entityId === flawedIds.roof);
+  const windowGap = warn1.find(f => f.check === "contact_gap");
+  console.log(`  Roof floating: ${roofFloating ? "✓ DETECTED" : "✗ NOT FOUND"}`);
+  console.log(`  Window gap: ${windowGap ? "✓ DETECTED" : "✗ NOT FOUND"}`);
 
   // Render "before"
-  console.log("\n=== Step 4: Render 'before' ===");
-  
+  console.log("\n=== Step 4: Render 'before' (Flawed House) ===");
   const beforePath = resolve(workspaceRoot, "docs/house-before.png");
   const render1 = await client.callTool({
     name: "studio_render",
@@ -307,50 +376,22 @@ async function main() {
     }
   }
 
-  // Apply fixes
-  console.log("\n=== Step 5: Apply Fixes ===");
+  // ============================================================
+  // FIXED HOUSE (after) - rebuild from scratch with correct positions
+  // ============================================================
+  console.log("\n=== Step 5: Reset and Build FIXED House ===");
+  await client.callTool({ name: "studio_reset", arguments: {} });
+  console.log("  Reset document to empty state");
   
-  const fixes: Array<Record<string, unknown>> = [];
+  console.log("  Building house with correct geometry:");
+  console.log("  - Roof sits on walls (not floating)");
+  console.log("  - All windows properly intersect walls");
   
-  // Fix roof: move down 1m to sit on walls
-  if (roofFloating) {
-    fixes.push({
-      id: uuid(), seq: seq++, ts: Date.now(), source: "agent",
-      type: "translate",
-      entityId: ids.roof,
-      delta: [0, -1.0, 0],
-    });
-    console.log("  Fix roof: translate down 1m");
-  }
-  
-  // Fix window: move back 15cm to properly intersect wall surface
-  if (windowGap) {
-    fixes.push({
-      id: uuid(), seq: seq++, ts: Date.now(), source: "agent",
-      type: "translate",
-      entityId: ids.windowHole,
-      delta: [0, 0, -0.15],
-    });
-    console.log("  Fix window: translate -15cm Z to wall");
-  }
-  
-  // Move chimney with roof
-  fixes.push({
-    id: uuid(), seq: seq++, ts: Date.now(), source: "agent",
-    type: "translate",
-    entityId: ids.chimney,
-    delta: [0, -1.0, 0],
-  });
-  console.log("  Move chimney with roof");
+  const { ids: fixedIds } = await buildHouse(client, false);
+  console.log("  Created 12 entities with correct positions");
 
-  if (fixes.length > 0) {
-    await client.callTool({ name: "studio_run", arguments: { commands: fixes } });
-    console.log(`  Applied ${fixes.length} fix commands`);
-  }
-
-  // Final verification
-  console.log("\n=== Step 6: Final Verification ===");
-  
+  // Verify fixed house
+  console.log("\n=== Step 6: Verify Fixed House ===");
   const verify2 = await client.callTool({ name: "studio_verify", arguments: {} });
   const v2 = JSON.parse((verify2.content as ContentItem[])[0]!.text!);
   const findings2 = v2.findings as Finding[];
@@ -358,23 +399,19 @@ async function main() {
   const warn2 = findings2.filter(f => f.severity === "warning");
   const err2 = findings2.filter(f => f.severity === "error");
   const info2 = findings2.filter(f => f.severity === "info");
-  
   console.log(`  Warnings: ${warn2.length}, Errors: ${err2.length}, Info: ${info2.length}`);
   
-  // Check if our planted flaws are fixed
-  const roofStillFloating = warn2.some(f => f.check === "floating" && f.entityId === ids.roof);
-  const windowStillGap = warn2.some(f => f.check === "contact_gap" && f.entityId === ids.windowHole);
-  
-  console.log(`  Roof still floating: ${roofStillFloating ? "YES" : "NO"}`);
-  console.log(`  Window still has gap: ${windowStillGap ? "YES" : "NO"}`);
+  const roofStillFloating = warn2.some(f => f.check === "floating" && f.entityId === fixedIds.roof);
+  const windowStillGap = warn2.some(f => f.check === "contact_gap");
+  console.log(`  Roof floating: ${roofStillFloating ? "✗ STILL FLOATING" : "✓ FIXED"}`);
+  console.log(`  Window gap: ${windowStillGap ? "✗ STILL HAS GAP" : "✓ FIXED"}`);
   
   if (!roofStillFloating && !windowStillGap) {
-    console.log("  ✅ Both planted flaws fixed!");
+    console.log("  ✅ All planted flaws fixed!");
   }
 
   // Render "after"
-  console.log("\n=== Step 7: Render 'after' ===");
-  
+  console.log("\n=== Step 7: Render 'after' (Fixed House) ===");
   const afterPath = resolve(workspaceRoot, "docs/house-after.png");
   const render2 = await client.callTool({
     name: "studio_render",
@@ -392,7 +429,8 @@ async function main() {
     }
   }
 
-  // Export
+  // Export fixed house
+  console.log("\n=== Step 8: Export Fixed House ===");
   const exp = await client.callTool({ name: "studio_export", arguments: { format: "glb" } });
   const expJson = JSON.parse((exp.content as ContentItem[])[0]!.text!);
   
@@ -400,6 +438,7 @@ async function main() {
   const q = await client.callTool({ name: "studio_query", arguments: { queries: [{ type: "list_entities" }] } });
   const qJson = JSON.parse((q.content as ContentItem[])[0]!.text!);
   const entityCount = qJson.entities?.length || 0;
+  console.log(`  Exported GLB, ${entityCount} entities`);
 
   await client.close();
 
@@ -412,25 +451,27 @@ async function main() {
 
 ## Brief
 
-Build an 8x3x6m house with planted flaws:
-1. **Roof floating** 1m above walls
-2. **Window offset** 15cm gap from wall surface
+Build two versions of an 8x3x6m house to demonstrate detect-and-fix workflow:
 
-The agent detects these via \`studio_verify\` and applies fixes.
+1. **Flawed House** (before): Roof floating 1m above walls, window 2 offset 15cm from wall
+2. **Fixed House** (after): Same design but with correct geometry
 
-## Initial Verification
+This approach builds the fixed house from scratch with correct positions
+rather than trying to modify boolean results (which are static meshes).
+
+## Flawed House Verification
 
 - Warnings: ${warn1.length}
 - Errors: ${err1.length}
 - Roof floating detected: ${roofFloating ? "✅" : "❌"}
 - Window gap detected: ${windowGap ? "✅" : "❌"}
 
-## Fixes Applied
+## Fixed House Verification
 
-${fixes.length} fix commands:
-- Roof: translate down 1m (from y=4.35 to y=3.35)
-- Window: translate -35cm Z (from z=3.35 to z=3.0)
-- Chimney: translate down 1m (follow roof)
+- Warnings: ${warn2.length}
+- Errors: ${err2.length}
+- Roof fixed: ${!roofStillFloating ? "✅" : "❌"}
+- Window fixed: ${!windowStillGap ? "✅" : "❌"}
 
 ## Final Verification Summary
 

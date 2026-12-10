@@ -104,6 +104,13 @@ const TOOLS: Tool[] = [
       "Returns the exported data hash and byte length.",
     inputSchema: schemas.studio_export.input as Tool["inputSchema"],
   },
+  {
+    name: "studio_reset",
+    description:
+      "Reset the document to empty state, clearing all entities and boolean contexts. " +
+      "Use this to start fresh for a new scene.",
+    inputSchema: { type: "object", properties: {}, required: [] },
+  },
 ];
 
 // =============================================================================
@@ -164,6 +171,16 @@ function handleStudioRun(input: unknown): StudioRunResult {
       }
 
       if (command.type === "set_name") {
+        entityNames.set(command.entityId, command.name);
+      }
+
+      // Store names from create commands that have a name field
+      if (
+        (command.type === "create_box" ||
+         command.type === "create_sphere" ||
+         command.type === "create_cylinder") &&
+        command.name
+      ) {
         entityNames.set(command.entityId, command.name);
       }
 
@@ -574,6 +591,10 @@ export function createServer(): Server {
       }
       case "studio_export":
         result = handleStudioExport(args);
+        break;
+      case "studio_reset":
+        resetState();
+        result = { success: true, message: "Document reset to empty state" };
         break;
       default:
         return {

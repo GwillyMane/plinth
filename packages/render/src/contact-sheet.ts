@@ -178,6 +178,9 @@ function generateHtml(
         return;
       }
       
+      // Ensure bounding box is computed for all geometries (needed for labels)
+      geometry.computeBoundingBox();
+      
       const isIssue = issueIds.has(entity.id);
       const severity = severities.get(entity.id);
       
@@ -219,6 +222,7 @@ function generateHtml(
         label,
         severity,
       };
+      
       scene.add(mesh);
       
       // Add edge lines for readability
@@ -405,42 +409,50 @@ function generateHtml(
       ctx.font = 'bold 16px Arial';
       ctx.fillText(config.name, col * TILE_SIZE + 10, row * TILE_SIZE + 26);
       
-      // Add entity labels for perspective view
-      if (config.type === 'persp') {
-        ctx.font = 'bold 11px Arial';
-        entityMeshes.forEach(mesh => {
-          // Get center of geometry bounding box for label position
-          const labelPos = new THREE.Vector3();
-          if (mesh.geometry.boundingBox) {
-            mesh.geometry.boundingBox.getCenter(labelPos);
-          } else {
-            labelPos.copy(mesh.position);
-          }
+      // Add entity labels for all views
+      ctx.font = 'bold 11px Arial';
+      entityMeshes.forEach(mesh => {
+        // Get center of geometry bounding box for label position
+        const labelPos = new THREE.Vector3();
+        if (mesh.geometry.boundingBox) {
+          mesh.geometry.boundingBox.getCenter(labelPos);
+        } else {
+          labelPos.copy(mesh.position);
+        }
+        
+        const projected = labelPos.clone().project(camera);
+        const x = col * TILE_SIZE + (projected.x + 1) / 2 * TILE_SIZE;
+        const y = row * TILE_SIZE + (-projected.y + 1) / 2 * TILE_SIZE;
+        
+        // Only show labels if within the visible frustum
+        if (projected.z < 1 && projected.z > -1) {
+          const labelText = mesh.userData.label || '';
+          if (!labelText) return;
           
-          const projected = labelPos.clone().project(camera);
-          const x = col * TILE_SIZE + (projected.x + 1) / 2 * TILE_SIZE;
-          const y = row * TILE_SIZE + (-projected.y + 1) / 2 * TILE_SIZE;
+          // Check bounds to avoid labels outside tile
+          const tileLeft = col * TILE_SIZE;
+          const tileRight = (col + 1) * TILE_SIZE;
+          const tileTop = row * TILE_SIZE;
+          const tileBottom = (row + 1) * TILE_SIZE;
           
-          if (projected.z < 1 && projected.z > -1) {
-            const labelText = mesh.userData.label || '';
-            if (!labelText) return;
-            
-            // Background for label
-            const metrics = ctx.measureText(labelText);
-            const bgWidth = Math.max(metrics.width + 8, 20);
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-            ctx.fillRect(x - bgWidth / 2, y - 8, bgWidth, 16);
-            
-            // Label text
-            ctx.fillStyle = mesh.userData.isIssue 
-              ? (mesh.userData.severity === 'error' ? '#ff6666' : '#ffaa00')
-              : '#ffffff';
-            ctx.textAlign = 'center';
-            ctx.fillText(labelText, x, y + 4);
-            ctx.textAlign = 'left';
-          }
-        });
-      }
+          if (x < tileLeft + 10 || x > tileRight - 10) return;
+          if (y < tileTop + 30 || y > tileBottom - 10) return;
+          
+          // Background for label
+          const metrics = ctx.measureText(labelText);
+          const bgWidth = Math.max(metrics.width + 8, 20);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+          ctx.fillRect(x - bgWidth / 2, y - 8, bgWidth, 16);
+          
+          // Label text
+          ctx.fillStyle = mesh.userData.isIssue 
+            ? (mesh.userData.severity === 'error' ? '#ff6666' : '#ffaa00')
+            : '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.fillText(labelText, x, y + 4);
+          ctx.textAlign = 'left';
+        }
+      });
     });
     
     window.contactSheet = canvas;

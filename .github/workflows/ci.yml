@@ -210,8 +210,47 @@ jobs:
           path: packages/core/replay-results.json
           if-no-files-found: warn
 
+  spike-house:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run house spike test
+        run: pnpm vitest run --config vitest.spike.config.ts packages/mcp/src/spike-house.test.ts
+
+      - name: Validate GLB with gltf-validator
+        run: node scripts/validate-glb.mjs packages/mcp/house-export.glb packages/mcp/glb-validation.json
+
+      - name: Upload house results
+        uses: actions/upload-artifact@v4
+        with:
+          name: house-results-${{ matrix.os }}
+          path: |
+            packages/mcp/house-results.json
+            packages/mcp/house-export.glb
+            packages/mcp/glb-validation.json
+          if-no-files-found: warn
+
   cross-os-hash-check:
-    needs: [spike-manifold, spike-replay]
+    needs: [spike-manifold, spike-replay, spike-house]
     runs-on: ubuntu-latest
     steps:
       - name: Download Ubuntu manifold results
@@ -404,3 +443,91 @@ jobs:
           echo ""
           echo "Windows:"
           cat results/replay/windows/replay-results.json | jq '{undoRedoMatch, multipleReplayMatch}'
+
+      - name: Download Ubuntu house results
+        uses: actions/download-artifact@v4
+        with:
+          name: house-results-ubuntu-latest
+          path: results/house/ubuntu
+
+      - name: Download macOS house results
+        uses: actions/download-artifact@v4
+        with:
+          name: house-results-macos-latest
+          path: results/house/macos
+
+      - name: Download Windows house results
+        uses: actions/download-artifact@v4
+        with:
+          name: house-results-windows-latest
+          path: results/house/windows
+
+      - name: Compare cross-OS house hashes
+        run: |
+          echo ""
+          echo "=== House Cross-OS Hash Comparison ==="
+          echo ""
+          
+          UBUNTU_LOG=$(cat results/house/ubuntu/house-results.json | jq -r '.logHash')
+          MACOS_LOG=$(cat results/house/macos/house-results.json | jq -r '.logHash')
+          WINDOWS_LOG=$(cat results/house/windows/house-results.json | jq -r '.logHash')
+          
+          UBUNTU_GEO=$(cat results/house/ubuntu/house-results.json | jq -r '.geoHash')
+          MACOS_GEO=$(cat results/house/macos/house-results.json | jq -r '.geoHash')
+          WINDOWS_GEO=$(cat results/house/windows/house-results.json | jq -r '.geoHash')
+          
+          UBUNTU_GLB=$(cat results/house/ubuntu/house-results.json | jq -r '.glbHash')
+          MACOS_GLB=$(cat results/house/macos/house-results.json | jq -r '.glbHash')
+          WINDOWS_GLB=$(cat results/house/windows/house-results.json | jq -r '.glbHash')
+          
+          echo "Log Hashes:"
+          echo "  Ubuntu:  $UBUNTU_LOG"
+          echo "  macOS:   $MACOS_LOG"
+          echo "  Windows: $WINDOWS_LOG"
+          echo ""
+          echo "Geo Hashes:"
+          echo "  Ubuntu:  $UBUNTU_GEO"
+          echo "  macOS:   $MACOS_GEO"
+          echo "  Windows: $WINDOWS_GEO"
+          echo ""
+          echo "GLB Hashes:"
+          echo "  Ubuntu:  $UBUNTU_GLB"
+          echo "  macOS:   $MACOS_GLB"
+          echo "  Windows: $WINDOWS_GLB"
+          echo ""
+          
+          ALL_MATCH=true
+          
+          if [ "$UBUNTU_LOG" != "$MACOS_LOG" ] || [ "$MACOS_LOG" != "$WINDOWS_LOG" ]; then
+            echo "❌ Log hashes differ across OSes"
+            ALL_MATCH=false
+          else
+            echo "✅ Log hashes match across OSes"
+          fi
+          
+          if [ "$UBUNTU_GEO" != "$MACOS_GEO" ] || [ "$MACOS_GEO" != "$WINDOWS_GEO" ]; then
+            echo "❌ Geo hashes differ across OSes"
+            ALL_MATCH=false
+          else
+            echo "✅ Geo hashes match across OSes"
+          fi
+          
+          if [ "$UBUNTU_GLB" != "$MACOS_GLB" ] || [ "$MACOS_GLB" != "$WINDOWS_GLB" ]; then
+            echo "❌ GLB hashes differ across OSes"
+            ALL_MATCH=false
+          else
+            echo "✅ GLB hashes match across OSes"
+          fi
+          
+          echo ""
+          echo "=== Flaw Codes ==="
+          cat results/house/ubuntu/house-results.json | jq '.flawCodes'
+          
+          if [ "$ALL_MATCH" = false ]; then
+            echo ""
+            echo "❌ Cross-OS hash comparison failed"
+            exit 1
+          fi
+          
+          echo ""
+          echo "✅ All house hashes match across OSes!"

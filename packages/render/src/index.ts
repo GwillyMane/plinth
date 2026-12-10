@@ -48,3 +48,11 @@ export interface RenderConfig {
   height: number;
   antialias?: boolean;
 }
+
+export { 
+  renderContactSheet, 
+  type RenderEntity, 
+  type ContactSheetOptions, 
+  type ContactSheetResult,
+  type FindingSeverity,
+} from "./contact-sheet.js";

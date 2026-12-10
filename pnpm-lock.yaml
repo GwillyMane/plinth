@@ -23,6 +23,12 @@ importers:
       eslint:
         specifier: ^9.0.0
         version: 9.39.5
+      gltf-validator:
+        specifier: 2.0.0-dev.3.10
+        version: 2.0.0-dev.3.10
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       typescript:
         specifier: ^5.6.0
         version: 5.9.3
@@ -101,6 +107,9 @@ importers:
       '@plinth/export':
         specifier: workspace:*
         version: link:../export
+      '@plinth/render':
+        specifier: workspace:*
+        version: link:../render
       '@plinth/schema':
         specifier: workspace:*
         version: link:../schema
@@ -120,6 +129,9 @@ importers:
 
   packages/render:
     dependencies:
+      playwright:
+        specifier: ^1.48.0
+        version: 1.65.2
       three:
         specifier: ^0.170.0
         version: 0.170.0
@@ -127,9 +139,6 @@ importers:
       '@types/three':
         specifier: ^0.170.0
         version: 0.170.0
-      playwright:
-        specifier: ^1.48.0
-        version: 1.65.2
       tsx:
         specifier: ^4.0.0
         version: 4.23.15
@@ -1366,6 +1375,9 @@ packages:
   globals@14.0.0:
     resolution: {integrity: sha512-oahGvuMGQlPw/ivIYBjVSrWAfWLBeku5tpPE2fOPLi+WHffIWbuh2tCjhyQhTBPMf5E9jDEH4FOmTYgYwbKwtQ==}
     engines: {node: '>=18'}
+
+  gltf-validator@2.0.0-dev.3.10:
+    resolution: {integrity: sha512-odJ4k0tRkGXiDGn78yDBg+fBbAIvBnXxh3RwAta0emSxGtyagFE8B4xELB1oYe3S5RD8Ci3uZAsZaascH2LAEQ==}
 
   gopd@1.2.0:
     resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
@@ -2996,6 +3008,8 @@ snapshots:
       is-glob: 4.0.3
 
   globals@14.0.0: {}
+
+  gltf-validator@2.0.0-dev.3.10: {}
 
   gopd@1.2.0: {}
 

@@ -564,23 +564,40 @@ export const UP: Vec3 = [0, 1, 0];
 
 import { zodToJsonSchema } from "zod-to-json-schema";
 
+/**
+ * Convert a Zod schema to MCP-compatible JSON Schema.
+ * MCP requires inputSchema to have type: "object" at root (no $ref wrapper).
+ */
+function toMcpSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const result = zodToJsonSchema(schema, {
+    $refStrategy: "none",
+    target: "jsonSchema7",
+  });
+  // Remove $schema property as MCP doesn't need it
+  if (typeof result === "object" && result !== null) {
+    const { $schema: _$schema, ...rest } = result as Record<string, unknown>;
+    return rest;
+  }
+  return result as Record<string, unknown>;
+}
+
 export function getJsonSchemas() {
   return {
     studio_run: {
-      input: zodToJsonSchema(StudioRunInput, "StudioRunInput"),
-      output: zodToJsonSchema(StudioRunOutput, "StudioRunOutput"),
+      input: toMcpSchema(StudioRunInput),
+      output: toMcpSchema(StudioRunOutput),
     },
     studio_query: {
-      input: zodToJsonSchema(StudioQueryInput, "StudioQueryInput"),
+      input: toMcpSchema(StudioQueryInput),
     },
     studio_verify: {
-      input: zodToJsonSchema(StudioVerifyInput, "StudioVerifyInput"),
+      input: toMcpSchema(StudioVerifyInput),
     },
     studio_render: {
-      input: zodToJsonSchema(StudioRenderInput, "StudioRenderInput"),
+      input: toMcpSchema(StudioRenderInput),
     },
     studio_export: {
-      input: zodToJsonSchema(StudioExportInput, "StudioExportInput"),
+      input: toMcpSchema(StudioExportInput),
     },
     command: zodToJsonSchema(Command, "Command"),
     query: zodToJsonSchema(Query, "Query"),

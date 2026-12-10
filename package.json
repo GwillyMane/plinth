@@ -18,7 +18,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "spike:manifold": "pnpm --filter @plinth/kernel run spike:manifold",
-    "spike:render": "pnpm --filter @plinth/render run spike:render"
+    "spike:render": "pnpm --filter @plinth/render run spike:render",
+    "spike:replay": "pnpm --filter @plinth/core run spike:replay"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
